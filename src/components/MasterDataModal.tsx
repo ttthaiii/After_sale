@@ -111,18 +111,31 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], st
     // plus optional support foremen. Reuses the staff list from AdminMasterData.
     const foremanStaff = (staff as any[]).filter((s) => s.role === 'Foreman' && s.isActive !== false);
     const foremanName = (id: string) => foremanStaff.find((f) => f.id === id)?.name || id;
-    const selectedProjectCode: string = (formData.assignedProjects || [])[0] || '';
+    const selectedProjectCodes: string[] = formData.assignedProjects || [];
     const autoForemanIdsFor = (code: string) =>
         foremanStaff.filter((f) => (f.assignedProjects || []).includes(code)).map((f) => f.id);
-    const autoForemanIds = autoForemanIdsFor(selectedProjectCode);
+    // Auto-foremen = union of every selected project's responsible foremen.
+    const autoForemanIds = Array.from(new Set(selectedProjectCodes.flatMap((c) => autoForemanIdsFor(c))));
     const responsibleForemanIds: string[] = formData.responsibleForemanIds || [];
-    const selectCustomerProject = (code: string) => {
-        // Picking a project resets the responsible foremen to that project's auto list.
-        setFormData((prev: any) => ({
-            ...prev,
-            assignedProjects: code ? [code] : [],
-            responsibleForemanIds: autoForemanIdsFor(code)
-        }));
+    // Re-pick the customer's projects: rebuild auto-foremen from the new project set
+    // while preserving manually-added support foremen (those not auto for the old set).
+    const setCustomerProjects = (newCodes: string[]) => {
+        setFormData((prev: any) => {
+            const prevCodes: string[] = prev.assignedProjects || [];
+            const prevAuto = new Set(prevCodes.flatMap((c: string) => autoForemanIdsFor(c)));
+            const newAuto = newCodes.flatMap((c: string) => autoForemanIdsFor(c));
+            const prevResp: string[] = prev.responsibleForemanIds || [];
+            const support = prevResp.filter((id: string) => !prevAuto.has(id));
+            return {
+                ...prev,
+                assignedProjects: newCodes,
+                responsibleForemanIds: Array.from(new Set([...newAuto, ...support]))
+            };
+        });
+    };
+    const toggleCustomerProject = (code: string, checked: boolean) => {
+        const prevCodes: string[] = formData.assignedProjects || [];
+        setCustomerProjects(checked ? [...prevCodes, code] : prevCodes.filter((c) => c !== code));
     };
     const removeForeman = (id: string) =>
         handleChange('responsibleForemanIds', responsibleForemanIds.filter((x) => x !== id));
@@ -360,19 +373,48 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], st
                                 </div>
                                 ) : (
                                 <>
-                                    {/* Customer: single linked project → auto responsible foremen + optional support */}
+                                    {/* Customer: linked projects (multi-select) → auto responsible foremen + optional support */}
                                     <div className="form-group">
-                                        <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>โครงการของลูกค้า (เลือก 1 โครงการ)</label>
-                                        <select
-                                            value={selectedProjectCode}
-                                            onChange={(e) => selectCustomerProject(e.target.value)}
-                                            style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.95rem', boxSizing: 'border-box' }}
-                                        >
-                                            <option value="">— เลือกโครงการ —</option>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                                            <label style={{ fontSize: '0.85rem', fontWeight: 700, color: '#475569', margin: 0 }}>
+                                                โครงการของลูกค้า (เลือกได้หลายโครงการ)
+                                            </label>
+                                            <div style={{ display: 'flex', gap: '12px' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCustomerProjects(projects.map(p => p.code))}
+                                                    style={{ background: 'none', border: 'none', color: '#0f8a6a', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                                                >
+                                                    เลือกทั้งหมด
+                                                </button>
+                                                <div style={{ width: '1px', height: '12px', background: '#e2e8f0' }}></div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCustomerProjects([])}
+                                                    style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                                                >
+                                                    ล้างทั้งหมด
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div style={{
+                                            background: '#f8fafc', padding: '16px', borderRadius: '12px', border: '1px solid #e2e8f0',
+                                            maxHeight: '160px', overflowY: 'auto', display: 'grid', gridTemplateColumns: '1fr', gap: '8px'
+                                        }}>
                                             {projects.map(p => (
-                                                <option key={p.id} value={p.code}>{p.id} — {p.name}</option>
+                                                <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.9rem', color: '#334155', padding: '4px 0' }}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedProjectCodes.includes(p.code)}
+                                                        onChange={(e) => toggleCustomerProject(p.code, e.target.checked)}
+                                                        style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: '#0f8a6a' }}
+                                                    />
+                                                    <span style={{ fontWeight: 700, background: '#e4f5ee', color: '#0a6650', padding: '2px 8px', borderRadius: '6px', fontSize: '0.75rem', fontFamily: 'monospace' }}>{p.id}</span>
+                                                    {p.name}
+                                                </label>
                                             ))}
-                                        </select>
+                                            {projects.length === 0 && <span style={{ color: '#94a3b8', fontSize: '0.85rem', textAlign: 'center' }}>ไม่มีข้อมูลโครงการ</span>}
+                                        </div>
                                     </div>
 
                                     <div className="form-group">
@@ -386,9 +428,9 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], st
                                                     <button type="button" onClick={() => removeForeman(id)} style={{ background: 'none', border: 'none', color: '#0a6650', cursor: 'pointer', fontWeight: 700, padding: 0, lineHeight: 1 }}>✕</button>
                                                 </span>
                                             ))}
-                                            {!selectedProjectCode && <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>เลือกโครงการเพื่อดึงโฟร์แมนผู้รับผิดชอบ</span>}
-                                            {selectedProjectCode && responsibleForemanIds.filter(id => autoForemanIds.includes(id)).length === 0 && (
-                                                <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>โครงการนี้ยังไม่มีโฟร์แมนผู้รับผิดชอบ</span>
+                                            {selectedProjectCodes.length === 0 && <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>เลือกโครงการเพื่อดึงโฟร์แมนผู้รับผิดชอบ</span>}
+                                            {selectedProjectCodes.length > 0 && responsibleForemanIds.filter(id => autoForemanIds.includes(id)).length === 0 && (
+                                                <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>โครงการที่เลือกยังไม่มีโฟร์แมนผู้รับผิดชอบ</span>
                                             )}
                                         </div>
                                     </div>

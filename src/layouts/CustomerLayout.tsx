@@ -28,10 +28,12 @@ const CustomerLayout = () => {
         return <Navigate to="/dashboard" replace />;
     }
 
-    const projectCode = user?.assignedProjects?.[0] || '';
-    // Show the project's full name, not just its code (fall back to the code while
-    // projects are still loading or if it isn't found).
-    const projectName = projects.find((p: any) => p.code === projectCode || p.id === projectCode)?.name || projectCode;
+    const projectCodes: string[] = user?.assignedProjects || [];
+    // Show each linked project's full name, not just its code (fall back to the code
+    // while projects are still loading or if one isn't found).
+    const projectNames = projectCodes
+        .map((code) => projects.find((p: any) => p.code === code || p.id === code)?.name || code)
+        .join(', ');
 
     const handleLogout = () => {
         logout();
@@ -52,8 +54,8 @@ const CustomerLayout = () => {
                 <div>
                     <div style={{ fontSize: '0.78rem', opacity: 0.85 }}>ยินดีต้อนรับ</div>
                     <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>{user?.name || 'ลูกค้า'}</div>
-                    {projectCode && (
-                        <div style={{ fontSize: '0.76rem', opacity: 0.9, marginTop: '2px' }}>โครงการ: {projectName}</div>
+                    {projectCodes.length > 0 && (
+                        <div style={{ fontSize: '0.76rem', opacity: 0.9, marginTop: '2px' }}>โครงการ: {projectNames}</div>
                     )}
                 </div>
                 <button
