@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Inbox, MapPin, Phone, Clock, Eye, CheckCircle2, XCircle, ArrowUpRight, Link2, History, ChevronDown, ChevronUp } from 'lucide-react';
+import { Inbox, MapPin, Phone, Clock, Eye, CheckCircle2, XCircle, ArrowUpRight, Link2, History, ChevronDown, ChevronUp, FileText } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { useWorkOrders } from '../context/WorkOrderContext';
-import { resolveCase } from '../utils/customerCase';
 import RejectCaseModal from './RejectCaseModal';
 import MergeCaseModal from './MergeCaseModal';
 import ForemanReportModal from './ForemanReportModal';
@@ -65,8 +64,9 @@ const CustomerCaseBucket = () => {
             const byId = new Map<string, any>();
             Object.values(buckets).forEach((arr) => arr.forEach((c) => byId.set(c.id, c)));
             const all = Array.from(byId.values());
-            // Active queue.
-            const active = all.filter((c: any) => c.status === 'open' || c.status === 'claimed');
+            // Active queue. 'drafting' = a seeded Draft WO exists but isn't submitted yet; it
+            // stays here (read-only pointer) so the foreman remembers to finish it in the draft zone.
+            const active = all.filter((c: any) => c.status === 'open' || c.status === 'claimed' || c.status === 'drafting');
             active.sort((a: any, b: any) => (toDate(b.createdAt)?.getTime() || 0) - (toDate(a.createdAt)?.getTime() || 0));
             setCases(active);
             // History = cases THIS foreman resolved (what I did with cases I took).
@@ -104,25 +104,6 @@ const CustomerCaseBucket = () => {
     const histCounts: Record<string, number> = { rejected: 0, merged: 0, escalated: 0, closed: 0 };
     history.forEach((h) => { if (histCounts[h.status] !== undefined) histCounts[h.status]++; });
 
-    // ต่อยอด: a new WO was created from the escalate form — link it back and mark escalated.
-    const handleEscalated = async (woId: string) => {
-        if (!escalateTarget) return;
-        const target = escalateTarget;
-        setEscalateTarget(null);
-        try {
-            await resolveCase({
-                caseId: target.id,
-                status: 'escalated',
-                customerMessage: 'ทีมช่างได้เปิดใบงานเพื่อดำเนินการให้แล้วครับ สามารถติดตามความคืบหน้าได้จากเคสนี้ครับ',
-                foremanId: user?.id,
-                foremanName: user?.name,
-                extra: { linkedWorkOrderId: woId },
-            });
-        } catch (err) {
-            console.error('Escalate link failed:', err);
-        }
-    };
-
     const actionBtn: React.CSSProperties = {
         display: 'inline-flex', alignItems: 'center', gap: '5px', border: '1px solid #e2e8f0',
         background: '#fff', borderRadius: '9px', padding: '7px 12px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer',
@@ -143,11 +124,18 @@ const CustomerCaseBucket = () => {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {cases.map((c) => {
+                    const isDrafting = c.status === 'drafting';
                     const isClaimed = c.status === 'claimed';
+                    const accent = isDrafting ? '#6366f1' : isClaimed ? '#3b82f6' : '#f59e0b';
+                    const badge = isDrafting
+                        ? { bg: '#e0e7ff', color: '#3730a3', label: 'กำลังจัดทำใบงาน' }
+                        : isClaimed
+                            ? { bg: '#dbeafe', color: '#1e40af', label: 'รับเรื่องแล้ว' }
+                            : { bg: '#fef3c7', color: '#92400e', label: 'รอรับเรื่อง' };
                     return (
                         <div key={c.id} style={{
                             background: '#fff', borderRadius: '14px', border: '1px solid #e2e8f0',
-                            borderLeft: `4px solid ${isClaimed ? '#3b82f6' : '#f59e0b'}`, padding: '1rem 1.1rem'
+                            borderLeft: `4px solid ${accent}`, padding: '1rem 1.1rem'
                         }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
                                 <div>
@@ -158,9 +146,9 @@ const CustomerCaseBucket = () => {
                                 </div>
                                 <span style={{
                                     flexShrink: 0, fontWeight: 700, fontSize: '0.72rem', padding: '4px 10px', borderRadius: '20px',
-                                    background: isClaimed ? '#dbeafe' : '#fef3c7', color: isClaimed ? '#1e40af' : '#92400e', whiteSpace: 'nowrap'
+                                    background: badge.bg, color: badge.color, whiteSpace: 'nowrap'
                                 }}>
-                                    {isClaimed ? 'รับเรื่องแล้ว' : 'รอรับเรื่อง'}
+                                    {badge.label}
                                 </span>
                             </div>
 
@@ -182,7 +170,14 @@ const CustomerCaseBucket = () => {
                                 {c.createdAt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Clock size={13} /> {formatDate(c.createdAt)}</span>}
                             </div>
 
-                            {!isClaimed ? (
+                            {isDrafting ? (
+                                // A seeded Draft WO exists — the foreman finishes & submits it in the
+                                // "แบบร่างจากลูกค้า" zone below. No triage buttons here (avoids double action).
+                                <div style={{ marginTop: '0.85rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderTop: '1px dashed #e2e8f0', paddingTop: '0.75rem', color: '#4338ca', fontWeight: 700, fontSize: '0.82rem' }}>
+                                    <FileText size={15} />
+                                    สร้างแบบร่างใบงานแล้ว{c.linkedWorkOrderId ? ` (${c.linkedWorkOrderId})` : ''} — ไปกรอกต่อ/ส่งที่โซน “แบบร่างจากลูกค้า” ด้านล่าง
+                                </div>
+                            ) : !isClaimed ? (
                                 <div style={{ marginTop: '0.85rem', display: 'flex', justifyContent: 'flex-end' }}>
                                     <button
                                         onClick={() => setDetailTarget(c)}
@@ -252,14 +247,14 @@ const CustomerCaseBucket = () => {
             <CaseDetailModal isOpen={!!detailTarget} onClose={() => setDetailTarget(null)} caseItem={detailTarget} />
             <RejectCaseModal isOpen={!!rejectTarget} onClose={() => setRejectTarget(null)} caseItem={rejectTarget} />
             <MergeCaseModal isOpen={!!mergeTarget} onClose={() => setMergeTarget(null)} caseItem={mergeTarget} />
-            {/* ต่อยอด: open a real WO form prefilled with the case location; on save,
-                link the new WO back to the case and mark it escalated. */}
+            {/* ต่อยอด (Phase C): open a WO form SEEDED from the case. The modal itself tags the
+                new WO with the case id and drives the case status — Save Draft parks it in the
+                "แบบร่างจากลูกค้า" zone (case → 'drafting'); Submit sends it (case → 'escalated'). */}
             <ForemanReportModal
                 isOpen={!!escalateTarget}
                 onClose={() => setEscalateTarget(null)}
-                locationName={escalateTarget?.location || ''}
                 initialWorkType="AfterSale"
-                onCreated={handleEscalated}
+                seedCase={escalateTarget}
             />
         </section>
     );

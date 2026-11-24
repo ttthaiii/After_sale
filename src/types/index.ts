@@ -270,6 +270,11 @@ export interface WorkOrder {
     appointmentDate?: string;
     initialProblem?: string;
 
+    // Set when this WO was seeded from a customer-opened case via "ต่อยอด" (customer-intake
+    // Phase C). Drives the separate "แบบร่างจากลูกค้า" draft zone, and lets the submit flow
+    // flip the linked customerCase from 'drafting' → 'escalated' when the WO is actually sent.
+    sourceCustomerCaseId?: string;
+
     status: 'Draft' | 'Evaluating' | 'Assigned' | 'Partially Approved' | 'Rejected' | 'In Progress' | 'For Checking' | 'pending_delivery' | 'customer_reject' | 'Complete' | 'Cancelled';
     isNew?: boolean;
     isArchived?: boolean;

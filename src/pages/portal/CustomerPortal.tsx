@@ -11,6 +11,7 @@ import CaseOpenModal from './CaseOpenModal';
 const STATUS_META: Record<string, { label: string; bg: string; color: string }> = {
     open: { label: 'รอรับเรื่อง', bg: '#fef9c3', color: '#854d0e' },
     claimed: { label: 'รับเรื่องแล้ว', bg: '#dbeafe', color: '#1e40af' },
+    drafting: { label: 'กำลังจัดทำใบงาน', bg: '#e0e7ff', color: '#3730a3' },
     rejected: { label: 'ตีกลับ', bg: '#fee2e2', color: '#991b1b' },
     escalated: { label: 'เปิดใบงานแล้ว', bg: '#e0e7ff', color: '#3730a3' },
     merged: { label: 'แนบกับงานเดิม', bg: '#f3e8ff', color: '#6b21a8' },

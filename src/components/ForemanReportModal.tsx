@@ -5,9 +5,10 @@ import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { useAlert } from '../context/AlertContext';
 import { db, storage } from '../lib/firebase';
-import { collection, onSnapshot, query, where, getDocs } from 'firebase/firestore';
+import { collection, onSnapshot, query, where, getDocs, doc as fsDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { compressImage } from '../utils/imageCompression';
+import { markCaseDrafting, resolveCase } from '../utils/customerCase';
 import { logService } from '../services/logService';
 import { Project, WorkOrder, Category, WorkOrderType, MasterTask } from '../types';
 import { deriveWoStatus } from '../utils/deriveWoStatus';
@@ -120,15 +121,34 @@ interface ForemanReportModalProps {
     editWorkOrder?: WorkOrder; // ✅ Add this to support editing drafts
     startInSubmitPreview?: boolean; // open straight on the submit preview (from the draft card's "ส่งงาน")
     onCreated?: (woId: string) => void; // fired after a NEW work order is saved (used by customer-case "ต่อยอด" to link back)
+    // Customer-intake "ต่อยอด" (Phase C): the originating customer case. When present, the form
+    // is seeded from it, a read-only reference panel is shown, and the WO is tagged with the case
+    // id so Save Draft parks it in the "แบบร่างจากลูกค้า" zone and Submit flips the case to escalated.
+    seedCase?: any;
 }
 
-const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkType = 'AfterSale', editWorkOrder, startInSubmitPreview = false, onCreated }: ForemanReportModalProps) => {
+const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkType = 'AfterSale', editWorkOrder, startInSubmitPreview = false, onCreated, seedCase }: ForemanReportModalProps) => {
     const { addWorkOrder, cancelRejectedTask } = useWorkOrders();
     const { user } = useAuth();
     const { sendNotification } = useNotifications();
     const showAlert = useAlert();
     const isMobile = useIsMobile();
     const [allProjects, setAllProjects] = useState<Project[]>([]);
+    // When reopening a parked customer-seeded draft from Entry (editWorkOrder has the tag but no
+    // case object is passed), fetch the originating case so the reference panel still shows while
+    // the foreman completes it — the whole point of "ต่อยอด" (customer-intake comment #2).
+    const [refCase, setRefCase] = useState<any | null>(null);
+    useEffect(() => {
+        const caseId = editWorkOrder?.sourceCustomerCaseId;
+        if (!isOpen || seedCase || !caseId) { setRefCase(null); return; }
+        let alive = true;
+        getDoc(fsDoc(db, 'customerCases', caseId))
+            .then((snap) => { if (alive) setRefCase(snap.exists() ? { id: snap.id, ...snap.data() } : null); })
+            .catch((e) => console.error('Failed to load source customer case:', e));
+        return () => { alive = false; };
+    }, [isOpen, seedCase, editWorkOrder?.sourceCustomerCaseId]);
+    // The case shown in the reference panel: the live seed (ต่อยอด now) or the fetched one (reopen).
+    const panelCase = seedCase || refCase;
 
     // ✅ Real-time Sync Projects from Firestore
     useEffect(() => {
@@ -168,11 +188,14 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
         return !!(hasGeneralInfo || hasDefects);
     };
 
+    // In-app discard confirm. NOT window.confirm — the Claude desktop app's browser pane blocks
+    // native dialogs, so a window.confirm close button is dead there (the same bug the claim button
+    // hit). A seeded "ต่อยอด" form is dirty from the moment it opens, so this close path fires every
+    // time; an inline confirm keeps it closable in the pane and is clearer in prod too.
+    const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
     const handleClose = () => {
         if (isFormDirty()) {
-            if (window.confirm('คุณมีข้อมูลที่กรอกค้างไว้อยู่ หากปิดหน้าต่างนี้ข้อมูลทั้งหมดจะสูญหาย\n\nต้องการทิ้งข้อมูลและปิดหน้าต่างใช่หรือไม่? (Unsaved changes will be lost)')) {
-                onClose();
-            }
+            setShowDiscardConfirm(true);
         } else {
             onClose();
         }
@@ -240,6 +263,7 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
         if (justOpened) {
             setStep('form');
             setIsPreviewDraft(false);
+            setShowDiscardConfirm(false);
         }
 
         if (editWorkOrder) {
@@ -322,15 +346,18 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
             }
             // else: same WO already loaded with data → don't overwrite user's in-progress edits
         } else if (justOpened) {
-            // New WO — only reset on first open
+            // New WO — only reset on first open. When seeded from a customer case ("ต่อยอด"),
+            // carry the customer's data in as the starting point instead of blank fields, so the
+            // foreman continues from it rather than retyping. projectId is resolved separately
+            // (needs allProjects loaded) in the effect below.
             setFormState(prev => ({
                 ...prev,
                 type: initialWorkType,
-                description: '',
+                description: seedCase?.details || '',
                 reporterName: user?.name || '',
-                reporterPhone: '',
+                reporterPhone: seedCase?.contactPhone || '',
                 projectId: '',
-                location: locationName,
+                location: seedCase?.location || locationName,
                 id: `WO-${new Date().getFullYear()}-${Math.floor(Math.random() * 10000)}`
             }));
             setPhDocuments([]);
@@ -339,10 +366,34 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
             if (initialWorkType === 'PreHandover') {
                 setGroups([{ id: crypto.randomUUID(), category: CATEGORY_OPTIONS[0], items: [], defectCount: 0 }]);
             } else {
-                setGroups([{ id: crypto.randomUUID(), category: CATEGORY_OPTIONS[0], items: [{ id: crypto.randomUUID(), position: '', detail: '', amount: 1, unit: 'จุด', images: [], estimatedSla: '24h' }] }]);
+                // Seed the first defect item from the case: its name as the detail, the unit/
+                // location as the position, and the customer's photos pre-attached. The foreman
+                // edits/expands from here.
+                setGroups([{
+                    id: crypto.randomUUID(),
+                    category: CATEGORY_OPTIONS[0],
+                    items: [{
+                        id: crypto.randomUUID(),
+                        position: seedCase?.location || '',
+                        detail: seedCase?.caseName || '',
+                        amount: 1,
+                        unit: 'จุด',
+                        images: Array.isArray(seedCase?.photos) ? [...seedCase.photos] : [],
+                        estimatedSla: '24h',
+                    }],
+                }]);
             }
         }
-    }, [isOpen, initialWorkType, user?.name, editWorkOrder]);
+    }, [isOpen, initialWorkType, user?.name, editWorkOrder, seedCase?.id]);
+
+    // Seed the project select from the case's projectCode once allProjects has loaded. Separate
+    // from the reset effect above because allProjects arrives asynchronously after the modal opens.
+    useEffect(() => {
+        if (!isOpen || !seedCase || editWorkOrder) return;
+        if (formState.projectId) return; // already chosen — don't override the foreman
+        const match = allProjects.find(p => p.code === seedCase.projectCode || (p as any).projectCode === seedCase.projectCode || p.id === seedCase.projectCode);
+        if (match) setFormState(prev => ({ ...prev, projectId: match.id }));
+    }, [isOpen, seedCase?.id, allProjects, editWorkOrder]);
 
     // "ส่งงาน" from the draft card: open straight on the submit preview (skip the edit form).
     // Declared AFTER the load effect above (which resets step to 'form') so it runs last and wins.
@@ -574,6 +625,10 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
 
         setShowProjectError(false);
 
+        // Customer-intake link: a WO seeded from a case (now) OR an existing seeded draft being
+        // edited/submitted (editWorkOrder tag). Drives the case status sync after the save.
+        const sourceCaseId: string | undefined = editWorkOrder?.sourceCustomerCaseId || seedCase?.id;
+
         // Future-work-plan rule: backstop for the Confirm button. The Save Draft / Submit
         // buttons check the same rule up front (single source: plannedDateError) so it
         // blocks before the preview ever opens.
@@ -774,6 +829,10 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
 
         newWorkOrder.categories = categories;
 
+        // Tag the WO with its originating customer case (Phase C). Only set when present —
+        // Firestore rejects `undefined`, and setDoc spreads the whole WO object.
+        if (sourceCaseId) (newWorkOrder as any).sourceCustomerCaseId = sourceCaseId;
+
         // ✅ IMPORTANT: Await the creation to ensure data is saved before notifying
         try {
             await addWorkOrder(newWorkOrder);
@@ -784,10 +843,34 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
             return;
         }
 
-        // Link the freshly-created WO back to its source (customer-case "ต่อยอด").
-        // For a brand-new WO (not an edit), report the id to the opener.
+        // For a brand-new WO (not an edit), report the id to the opener (legacy hook).
         if (!editWorkOrder) {
             try { onCreated?.(newWorkOrder.id); } catch (e) { console.error('onCreated callback failed:', e); }
+        }
+
+        // Customer-intake "ต่อยอด" status sync (Phase C). The case flips through two stages so
+        // the customer is never told "เปิดใบงานแล้ว" prematurely:
+        //   • Save Draft → 'drafting' (the seeded WO is parked, team is preparing it)
+        //   • Submit     → 'escalated' (the WO is actually sent for approval)
+        // Runs for edits too, because the submit usually happens later from the draft zone where
+        // editWorkOrder is set. Best-effort: a failed case update must not fail the WO save.
+        if (sourceCaseId) {
+            try {
+                if (isDraft) {
+                    await markCaseDrafting({ caseId: sourceCaseId, woId: newWorkOrder.id, foremanId: user?.id, foremanName: user?.name });
+                } else {
+                    await resolveCase({
+                        caseId: sourceCaseId,
+                        status: 'escalated',
+                        customerMessage: 'ทีมช่างได้เปิดใบงานเพื่อดำเนินการให้แล้วครับ สามารถติดตามความคืบหน้าได้จากเคสนี้ครับ',
+                        foremanId: user?.id,
+                        foremanName: user?.name,
+                        extra: { linkedWorkOrderId: newWorkOrder.id },
+                    });
+                }
+            } catch (e) {
+                console.error('Customer-case status sync failed:', e);
+            }
         }
 
         if (isDraft) {
@@ -864,6 +947,20 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
             }}
         >
             <LoadingOverlay isVisible={isSubmitting} />
+
+            {/* In-app discard confirm (replaces the pane-blocked window.confirm) */}
+            {showDiscardConfirm && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1300, padding: '20px' }}>
+                    <div style={{ background: '#fff', borderRadius: '18px', width: '380px', maxWidth: '100%', padding: '24px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)', textAlign: 'center' }}>
+                        <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', marginBottom: '8px' }}>ทิ้งข้อมูลที่กรอกค้างไว้?</div>
+                        <div style={{ color: '#64748b', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '20px' }}>หากปิดหน้าต่างนี้ ข้อมูลที่ยังไม่ได้บันทึกจะหายทั้งหมด</div>
+                        <div style={{ display: 'flex', gap: '10px' }}>
+                            <button type="button" onClick={() => setShowDiscardConfirm(false)} style={{ flex: 1, background: '#fff', color: '#334155', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '11px', fontWeight: 700, cursor: 'pointer' }}>กรอกต่อ</button>
+                            <button type="button" onClick={() => { setShowDiscardConfirm(false); onClose(); }} style={{ flex: 1, background: '#ef4444', color: '#fff', border: 'none', borderRadius: '12px', padding: '11px', fontWeight: 800, cursor: 'pointer' }}>ปิดหน้าต่าง</button>
+                        </div>
+                    </div>
+                </div>
+            )}
             <div
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -1059,6 +1156,37 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
 
                         {/* Scrollable Content */}
                         <div style={{ flex: 1, overflowY: 'auto', padding: '32px', display: 'flex', flexDirection: 'column', gap: '32px', background: '#ffffff' }}>
+
+                            {/* Customer-intake reference panel (Phase C): read-only snapshot of the
+                                case the customer opened, so the foreman fills the WO with it in view.
+                                Shows both when seeding now (ต่อยอด) and when reopening a parked draft. */}
+                            {panelCase && (
+                                <section style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '16px', padding: '20px 24px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+                                        <div style={{ background: '#0f8a6a', color: '#fff', padding: '7px', borderRadius: '9px', display: 'flex' }}>
+                                            <Paperclip size={16} />
+                                        </div>
+                                        <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#065f46' }}>อ้างอิงจากเคสลูกค้า</h3>
+                                        <span style={{ marginLeft: 'auto', background: '#d1fae5', color: '#047857', fontWeight: 700, fontSize: '0.72rem', padding: '3px 10px', borderRadius: '20px' }}>สารตั้งต้น — แก้ไขด้านล่างได้</span>
+                                    </div>
+                                    <div style={{ fontWeight: 800, color: '#064e3b', fontSize: '1.02rem', lineHeight: 1.35 }}>{panelCase.caseName}</div>
+                                    {panelCase.details && (
+                                        <div style={{ color: '#047857', fontSize: '0.88rem', marginTop: '6px', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{panelCase.details}</div>
+                                    )}
+                                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginTop: '10px', color: '#059669', fontSize: '0.8rem' }}>
+                                        <span>👤 {panelCase.customerName || 'ลูกค้า'}</span>
+                                        {panelCase.location && <span>📍 {panelCase.location}</span>}
+                                        {panelCase.contactPhone && <span>📞 {panelCase.contactPhone}</span>}
+                                    </div>
+                                    {Array.isArray(panelCase.photos) && panelCase.photos.length > 0 && (
+                                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
+                                            {panelCase.photos.map((url: string) => (
+                                                <img key={url} src={url} style={{ width: '64px', height: '64px', objectFit: 'cover', borderRadius: '9px', border: '1px solid #a7f3d0' }} />
+                                            ))}
+                                        </div>
+                                    )}
+                                </section>
+                            )}
 
                             {/* Section 1: General Info */}
                             <section>

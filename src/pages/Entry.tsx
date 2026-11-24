@@ -28,6 +28,7 @@ import { formatDate, formatDateTime } from '../utils/date';
 import { isWorkOrderComplete } from '../utils/workOrderComplete';
 import DraftFilterBar from '../components/DraftFilterBar';
 import { draftTimeBucket, daysUntil, type DraftBucket } from '../utils/draftSchedule';
+import { revertCaseFromDraft } from '../utils/customerCase';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { gridCols } from '../components/ui/responsiveGrid';
 import { ts } from '../components/ui/responsiveText';
@@ -136,6 +137,18 @@ const Entry = () => {
         setIsCreateModalOpen(true);
     };
 
+    // Deleting a draft. When it was seeded from a customer case ("ต่อยอด"), return that case to
+    // 'claimed' first so the foreman can triage it again — otherwise it would be stuck in the
+    // intermediate 'drafting' state pointing at a WO that no longer exists.
+    const handleDeleteDraft = async (wo: WorkOrder) => {
+        if (!window.confirm('ต้องการลบแบบร่างนี้?')) return;
+        if (wo.sourceCustomerCaseId) {
+            try { await revertCaseFromDraft(wo.sourceCustomerCaseId); }
+            catch (e) { console.error('Failed to revert customer case on draft delete:', e); }
+        }
+        await deleteWorkOrder(wo.id);
+    };
+
     const handleEditDraftOrEvaluating = async (order: WorkOrder) => {
         // Eval-lock: while an admin has this WO open for review, FM cannot edit until a decision (reject).
         if (order.evalLocked === true) {
@@ -203,9 +216,14 @@ const Entry = () => {
             });
     }, [workOrders, user, searchQuery]);
 
-    // Split by type
-    const afterSaleDrafts = filteredDrafts.filter(wo => wo.type === 'AfterSale');
-    const preHandoverDrafts = filteredDrafts.filter(wo => wo.type === 'PreHandover');
+    // Customer-intake drafts (Phase C): seeded from a customer case via "ต่อยอด". They get
+    // their OWN clearly-separated zone and are kept OUT of the normal internal-draft zones so
+    // the foreman always sees which work started from a customer request.
+    const customerDrafts = filteredDrafts.filter(wo => !!wo.sourceCustomerCaseId);
+
+    // Split by type (internal drafts only — customer-seeded drafts live in their own zone).
+    const afterSaleDrafts = filteredDrafts.filter(wo => wo.type === 'AfterSale' && !wo.sourceCustomerCaseId);
+    const preHandoverDrafts = filteredDrafts.filter(wo => wo.type === 'PreHandover' && !wo.sourceCustomerCaseId);
     const afterSaleTracking = filteredTracking.filter(wo => wo.type === 'AfterSale');
     const preHandoverTracking = filteredTracking.filter(wo => wo.type === 'PreHandover');
 
@@ -604,7 +622,7 @@ const Entry = () => {
 
                     {isDraft && (
                         <button
-                            onClick={(e) => { e.stopPropagation(); if(window.confirm('ต้องการลบแบบร่างนี้?')) deleteWorkOrder(wo.id); }}
+                            onClick={(e) => { e.stopPropagation(); handleDeleteDraft(wo); }}
                             style={{ 
                                 padding: '6px 12px', 
                                 color: '#ef4444', 
@@ -750,6 +768,25 @@ const Entry = () => {
             {/* Customer-opened cases routed to this foreman (Phase 3) — above the
                 internal drafts/tracking grid. Renders nothing when there are none. */}
             <CustomerCaseBucket />
+
+            {/* Customer-intake drafts (Phase C): WOs seeded from a customer case via "ต่อยอด",
+                in their OWN zone — a clear "งานลูกค้า" staging area, distinct from internal drafts.
+                The foreman opens one to finish & submit it; submitting flips the case to escalated. */}
+            {customerDrafts.length > 0 && (
+                <div style={{ background: '#f5f3ff', borderRadius: '24px', border: '1px solid #ddd6fe', padding: isMobile ? '14px' : '24px', marginBottom: '20px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                        <div style={{ background: '#7c3aed15', color: '#7c3aed', width: '32px', height: '32px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <Package size={18} />
+                        </div>
+                        <h2 style={{ margin: 0, fontSize: ts(isMobile, 'h2', '1rem'), fontWeight: 800, color: '#111827' }}>แบบร่างจากลูกค้า</h2>
+                        <span style={{ background: '#7c3aed', color: '#fff', fontWeight: 700, fontSize: '0.72rem', padding: '2px 9px', borderRadius: '20px' }}>{customerDrafts.length}</span>
+                        <span style={{ color: '#7c3aed', fontSize: '0.78rem', fontWeight: 600 }}>— ต่อยอดจากเคสที่ลูกค้าเปิดมา · กรอกให้ครบแล้วกด “ส่งงาน”</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, 'repeat(auto-fill, minmax(320px, 1fr))'), gap: '14px' }}>
+                        {customerDrafts.map(wo => <WorkOrderCard key={wo.id} wo={wo} isDraft={true} />)}
+                    </div>
+                </div>
+            )}
 
             {/* Dashboard Content: 4-Zone Grid */}
             <div style={{
