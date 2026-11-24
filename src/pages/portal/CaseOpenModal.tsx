@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Loader2, Send, MapPin, Phone, Camera, Trash2 } from 'lucide-react';
 import { db, storage } from '../../lib/firebase';
-import { collection, addDoc, doc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, serverTimestamp, updateDoc, arrayUnion } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { compressImage } from '../../utils/imageCompression';
 import { useAuth } from '../../context/AuthContext';
@@ -11,13 +11,15 @@ import { useAlert } from '../../context/AlertContext';
 interface CaseOpenModalProps {
     isOpen: boolean;
     onClose: () => void;
+    editCase?: any | null; // when set, the form edits + RESUBMITs this existing case (Phase 4)
 }
 
 // Phase 2 — the customer's stripped case-open form. Modeled on ForemanReportModal
 // but cut down: only the case name is required. Adds a few low-burden fields that
 // save the foreman a round-trip (location/unit, callback phone, photos). Writes a
 // brand-new doc into the `customerCases` collection (never touches `workOrders`).
-const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
+// Phase 4 — with `editCase` it instead edits that doc and reopens it (รีเจค → ส่งใหม่).
+const CaseOpenModal = ({ isOpen, onClose, editCase }: CaseOpenModalProps) => {
     const { user } = useAuth();
     const { projects } = useWorkOrders();
     const showAlert = useAlert();
@@ -35,6 +37,18 @@ const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
     );
     const [uploading, setUploading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+
+    // Prefill the form from the case being resubmitted whenever the modal opens for it.
+    useEffect(() => {
+        if (!isOpen || !editCase) return;
+        setCaseName(editCase.caseName || '');
+        setLocation(editCase.location || '');
+        setContactPhone(editCase.contactPhone || '');
+        setDetails(editCase.details || '');
+        setPhotos(Array.isArray(editCase.photos) ? editCase.photos : []);
+        setProjectCode(editCase.projectCode || (customerProjectCodes.length === 1 ? customerProjectCodes[0] : ''));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, editCase?.id]);
 
     if (!isOpen) return null;
 
@@ -94,6 +108,29 @@ const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
 
         setSubmitting(true);
         try {
+            if (editCase) {
+                // ส่งใหม่ (resubmit): update the SAME doc, reopen it to the bucket, and
+                // keep the thread + a revision marker so the negotiation history stays intact.
+                await updateDoc(doc(db, 'customerCases', editCase.id), {
+                    caseName: trimmedName,
+                    location: location.trim() || '',
+                    contactPhone: contactPhone.trim() || '',
+                    details: details.trim() || '',
+                    photos,
+                    projectCode,
+                    status: 'open',
+                    claimedByForemanId: '',
+                    claimedByForemanName: '',
+                    resolvedByForemanId: '',
+                    resolvedByForemanName: '',
+                    updatedAt: serverTimestamp(),
+                    messages: arrayUnion({ by: 'customer', text: 'ลูกค้าแก้ไขและส่งเรื่องใหม่', at: new Date().toISOString() }),
+                    revisions: arrayUnion({ at: new Date().toISOString(), action: 'resubmit', caseName: trimmedName }),
+                });
+                resetAndClose();
+                return;
+            }
+
             // Pull the customer's responsible foremen fresh from their own user doc
             // (auto-from-project + admin-added support) so the case carries who to route to.
             let responsibleForemanIds: string[] = [];
@@ -121,8 +158,8 @@ const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
 
             resetAndClose();
         } catch (err) {
-            console.error('Failed to open case:', err);
-            await showAlert('เปิดเคสไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+            console.error('Failed to save case:', err);
+            await showAlert('บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
         } finally {
             setSubmitting(false);
         }
@@ -147,7 +184,7 @@ const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
                     padding: '18px 20px', background: '#0f8a6a', color: '#fff',
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between'
                 }}>
-                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>เปิดเคสใหม่</h3>
+                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>{editCase ? 'แก้ไขและส่งใหม่' : 'เปิดเคสใหม่'}</h3>
                     <button
                         type="button"
                         onClick={resetAndClose}
@@ -290,7 +327,7 @@ const CaseOpenModal = ({ isOpen, onClose }: CaseOpenModalProps) => {
                             }}
                         >
                             {submitting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-                            {submitting ? 'กำลังส่ง...' : 'ส่งเรื่อง'}
+                            {submitting ? 'กำลังส่ง...' : (editCase ? 'ส่งใหม่' : 'ส่งเรื่อง')}
                         </button>
                     </div>
                 </form>

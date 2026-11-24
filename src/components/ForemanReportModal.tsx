@@ -119,9 +119,10 @@ interface ForemanReportModalProps {
     initialWorkType?: WorkOrderType;
     editWorkOrder?: WorkOrder; // ✅ Add this to support editing drafts
     startInSubmitPreview?: boolean; // open straight on the submit preview (from the draft card's "ส่งงาน")
+    onCreated?: (woId: string) => void; // fired after a NEW work order is saved (used by customer-case "ต่อยอด" to link back)
 }
 
-const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkType = 'AfterSale', editWorkOrder, startInSubmitPreview = false }: ForemanReportModalProps) => {
+const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkType = 'AfterSale', editWorkOrder, startInSubmitPreview = false, onCreated }: ForemanReportModalProps) => {
     const { addWorkOrder, cancelRejectedTask } = useWorkOrders();
     const { user } = useAuth();
     const { sendNotification } = useNotifications();
@@ -781,6 +782,12 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
             await showAlert('บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง\n(' + (saveError instanceof Error ? saveError.message : String(saveError)) + ')');
             setIsSubmitting(false);
             return;
+        }
+
+        // Link the freshly-created WO back to its source (customer-case "ต่อยอด").
+        // For a brand-new WO (not an edit), report the id to the opener.
+        if (!editWorkOrder) {
+            try { onCreated?.(newWorkOrder.id); } catch (e) { console.error('onCreated callback failed:', e); }
         }
 
         if (isDraft) {

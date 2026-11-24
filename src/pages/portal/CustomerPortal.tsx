@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FolderOpen, Plus, Loader2 } from 'lucide-react';
+import { FolderOpen, Plus, Loader2, Check, RotateCcw } from 'lucide-react';
 import { db } from '../../lib/firebase';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, updateDoc, serverTimestamp, arrayUnion } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { useWorkOrders } from '../../context/WorkOrderContext';
 import CaseOpenModal from './CaseOpenModal';
@@ -38,9 +38,34 @@ const CustomerPortal = () => {
     const [cases, setCases] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalOpen, setModalOpen] = useState(false);
+    const [resubmitTarget, setResubmitTarget] = useState<any | null>(null);
+    const [acting, setActing] = useState<string | null>(null);
 
     const projectName = (code: string) =>
         projects.find((p: any) => p.code === code || p.id === code)?.name || code;
+
+    // Latest message the foreman sent on this case (reject reason / escalate / merge note).
+    const lastForemanMsg = (c: any): string => {
+        const msgs = Array.isArray(c.messages) ? c.messages : [];
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i]?.by === 'foreman') return msgs[i].text || '';
+        return '';
+    };
+
+    // ยอมรับ: close the case (the negotiation ends here).
+    const acceptReject = async (c: any) => {
+        setActing(c.id);
+        try {
+            await updateDoc(doc(db, 'customerCases', c.id), {
+                status: 'closed',
+                updatedAt: serverTimestamp(),
+                messages: arrayUnion({ by: 'customer', text: 'ลูกค้ายอมรับและปิดเคส', at: new Date().toISOString() }),
+            });
+        } catch (err) {
+            console.error('Accept failed:', err);
+        } finally {
+            setActing(null);
+        }
+    };
 
     useEffect(() => {
         if (!user?.id) return;
@@ -132,13 +157,45 @@ const CustomerPortal = () => {
                                     {c.contactPhone && <span>📞 {c.contactPhone}</span>}
                                     {c.createdAt && <span>🕐 {formatDate(c.createdAt)}</span>}
                                 </div>
+
+                                {/* Phase 4 — the reject negotiation loop. */}
+                                {c.status === 'rejected' && (
+                                    <div style={{ marginTop: '0.8rem', borderTop: '1px solid #f1f5f9', paddingTop: '0.8rem' }}>
+                                        {lastForemanMsg(c) && (
+                                            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 12px', color: '#991b1b', fontSize: '0.85rem', lineHeight: 1.5, whiteSpace: 'pre-wrap', marginBottom: '0.7rem' }}>
+                                                <div style={{ fontWeight: 700, marginBottom: '3px' }}>เหตุผลจากทีมช่าง</div>
+                                                {lastForemanMsg(c)}
+                                            </div>
+                                        )}
+                                        <div style={{ display: 'flex', gap: '8px' }}>
+                                            <button onClick={() => acceptReject(c)} disabled={acting === c.id} style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', background: '#fff', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '9px', fontWeight: 700, fontSize: '0.85rem', cursor: acting === c.id ? 'not-allowed' : 'pointer' }}>
+                                                {acting === c.id ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} ยอมรับ (ปิดเคส)
+                                            </button>
+                                            <button onClick={() => setResubmitTarget(c)} style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', background: '#0f8a6a', color: '#fff', border: 'none', borderRadius: '10px', padding: '9px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}>
+                                                <RotateCcw size={15} /> แก้ไข & ส่งใหม่
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* For other resolved states, surface the foreman's latest note. */}
+                                {(c.status === 'escalated' || c.status === 'merged' || c.status === 'closed') && lastForemanMsg(c) && (
+                                    <div style={{ marginTop: '0.8rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px', color: '#475569', fontSize: '0.85rem', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                                        <div style={{ fontWeight: 700, marginBottom: '3px', color: '#334155' }}>อัปเดตจากทีมช่าง</div>
+                                        {lastForemanMsg(c)}
+                                    </div>
+                                )}
                             </div>
                         );
                     })}
                 </div>
             )}
 
-            <CaseOpenModal isOpen={modalOpen} onClose={() => setModalOpen(false)} />
+            <CaseOpenModal
+                isOpen={modalOpen || !!resubmitTarget}
+                onClose={() => { setModalOpen(false); setResubmitTarget(null); }}
+                editCase={resubmitTarget}
+            />
         </div>
     );
 };

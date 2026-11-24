@@ -21,6 +21,7 @@ import { useWorkOrders } from '../context/WorkOrderContext';
 import { useAuth } from '../context/AuthContext';
 import { useAlert } from '../context/AlertContext';
 import ForemanReportModal from '../components/ForemanReportModal';
+import CustomerCaseBucket from '../components/CustomerCaseBucket';
 import { WorkOrder, WorkOrderType } from '../types';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { formatDate, formatDateTime } from '../utils/date';
@@ -745,6 +746,10 @@ const Entry = () => {
                     onClick={() => handleCreateNew('PreHandover')}
                 />
             </div>
+
+            {/* Customer-opened cases routed to this foreman (Phase 3) — above the
+                internal drafts/tracking grid. Renders nothing when there are none. */}
+            <CustomerCaseBucket />
 
             {/* Dashboard Content: 4-Zone Grid */}
             <div style={{
