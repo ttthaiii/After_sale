@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useIsMobile } from '../hooks/useIsMobile';
 
 const MainLayout = () => {
-    const { isAuthenticated, loading } = useAuth();
+    const { isAuthenticated, loading, user } = useAuth();
     const isMobile = useIsMobile();
     const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -21,6 +21,14 @@ const MainLayout = () => {
 
     if (!isAuthenticated) {
         return <Navigate to="/login" replace />;
+    }
+
+    // 🔒 Route guard (R2): customers never belong in the internal app. Even though
+    // the Sidebar hides menus by role, the internal routes live under this layout
+    // and a logged-in customer could otherwise URL-hop straight to /admin. Bounce
+    // them to their own portal before any internal page or Sidebar renders.
+    if (user?.role === 'Customer') {
+        return <Navigate to="/portal" replace />;
     }
 
     // Mobile: off-canvas drawer + top bar (T-002). Desktop layout is untouched below.

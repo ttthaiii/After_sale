@@ -20,6 +20,10 @@ const AdminMasterData = () => {
 
     // Data States
     const [contractorList, setContractorList] = useState<Contractor[]>([]);
+    // Customers live in `users` too, but are tagged AS-CUST and filtered OUT of the
+    // staff context (WorkOrderContext only keeps systemCode === 'AS'). So the admin
+    // page subscribes to them separately to show them in their own list.
+    const [customerList, setCustomerList] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
 
     // ✅ Real-time Sync with Firestore (Only for Contractors now, others from context)
@@ -30,6 +34,28 @@ const AdminMasterData = () => {
             setLoading(false);
         });
 
+        // Customers (systemCode AS-CUST) — a separate list from staff.
+        const unsubCustomers = onSnapshot(collection(db, 'users'), (snap) => {
+            const custs = snap.docs.map(d => {
+                const u = d.data();
+                return {
+                    id: d.id,
+                    employeeId: u.employeeId || d.id,
+                    name: u.name || '',
+                    role: u.role || 'Customer',
+                    username: u.username || '',
+                    password: u.password || '',
+                    profileImage: u.profileImage || '',
+                    assignedProjects: u.projectLocationIds || [],
+                    projectLocationIds: u.projectLocationIds || [],
+                    responsibleForemanIds: u.responsibleForemanIds || [],
+                    systemCode: u.systemCode || '',
+                    isActive: u.isActive
+                };
+            }).filter((u: any) => u.systemCode === 'AS-CUST');
+            setCustomerList(custs);
+        });
+
         // ✅ Initial Page View Track
         if (user) {
             logService.trackPageView(user, 'MASTER_DATA', 'จัดการข้อมูลระบบ');
@@ -37,6 +63,7 @@ const AdminMasterData = () => {
 
         return () => {
             unsubContractors();
+            unsubCustomers();
         };
     }, []);
 
@@ -172,6 +199,11 @@ const AdminMasterData = () => {
                 plainPassword = data.password;
             }
 
+            // 🔒 A customer is NOT a staff member (R3): it must never carry a Labor
+            // roleId (would become 'FM') and must never sync to the Labor DB. Tag it
+            // AS-CUST and store its responsible foremen (auto from project + support).
+            const isCustomer = data.role === 'Customer';
+
             finalData = {
                 employeeId: id,
                 username: data.username || data.employeeId || id,
@@ -179,9 +211,8 @@ const AdminMasterData = () => {
                 passwordHash: hashedPassword,
                 name: data.name || '',
                 role: data.role || 'Foreman', // After Sale source of truth (full name)
-                roleId: data.role === 'Admin' ? 'AM' : 'FM', // Labor-facing code (kept for sync compatibility)
                 department: 'WH', // Always WH for After Sale staff
-                systemCode: 'AS', // Tag as After Sale created user
+                systemCode: isCustomer ? 'AS-CUST' : 'AS', // Customer tag keeps it out of Labor sync
                 projectLocationIds: data.assignedProjects || [],
                 isActive: true,
                 createdAt: editingStaff?.createdAt || new Date().toISOString(),
@@ -190,7 +221,14 @@ const AdminMasterData = () => {
                 updatedBy: user?.id || '',
                 startDate: editingStaff?.startDate || new Date().toISOString()
             };
-            
+
+            if (isCustomer) {
+                // Responsible foremen: auto from the linked project + optional support.
+                finalData.responsibleForemanIds = data.responsibleForemanIds || [];
+            } else {
+                finalData.roleId = data.role === 'Admin' ? 'AM' : 'FM'; // Labor-facing code (staff only)
+            }
+
             // Use merge: true to protect native labor db fields like dateOfBirth
             await setDoc(docRef, finalData, { merge: true });
 
@@ -198,14 +236,17 @@ const AdminMasterData = () => {
             // (After Sale DB is in asia-southeast3 where Firestore triggers can't
             //  run, so we call an HTTP function — works in production, unlike the
             //  old dev-only /api/sync-user middleware.)
-            try {
-                await fetch('https://asia-southeast1-after-sale-system.cloudfunctions.net/userSync', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ id, userData: finalData })
-                });
-            } catch (err) {
-                console.error("Sync to Labor DB failed:", err);
+            // 🔒 Skipped entirely for customers — they do not belong in Labor.
+            if (!isCustomer) {
+                try {
+                    await fetch('https://asia-southeast1-after-sale-system.cloudfunctions.net/userSync', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ id, userData: finalData })
+                    });
+                } catch (err) {
+                    console.error("Sync to Labor DB failed:", err);
+                }
             }
         } else {
             await setDoc(docRef, finalData);
@@ -297,6 +338,22 @@ const AdminMasterData = () => {
             action: 'DELETE',
             module: 'MASTER_DATA',
             details: `ลบข้อมูล ${activeTab}: ${itemToDelete?.name || id}`,
+            targetId: id
+        });
+    };
+
+    // Customer soft-delete. Customers are NOT in the Labor DB, so — unlike staff —
+    // there is NO userSync call here (R3).
+    const handleDeactivateCustomer = async (id: string, name?: string) => {
+        if (!window.confirm('ยืนยันการปิดการใช้งานลูกค้ารายนี้? (ลูกค้าจะเข้าสู่ระบบไม่ได้ ประวัติเคสยังคงอยู่)')) return;
+        await setDoc(doc(db, 'users', id), { isActive: false }, { merge: true });
+        await logService.trackAction({
+            userId: user?.id || 'admin-system',
+            userName: user?.name || 'Admin',
+            role: user?.role || 'Admin',
+            action: 'DELETE',
+            module: 'MASTER_DATA',
+            details: `ปิดการใช้งานลูกค้า: ${name || id}`,
             targetId: id
         });
     };
@@ -858,6 +915,59 @@ const AdminMasterData = () => {
                 </div>
             </div>
 
+            {/* Customer list — separate from staff (customers are AS-CUST, filtered out of the staff context) */}
+            {activeTab === 'Staff' && (
+                <div style={{ marginTop: '2rem', background: '#ffffff', borderRadius: '24px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.04)', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.75rem 2rem', borderBottom: '1px solid #f1f5f9' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <h3 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>รายชื่อลูกค้า</h3>
+                            <span style={{ background: '#e4f5ee', color: '#0a6650', padding: '2px 10px', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 800 }}>
+                                {customerList.filter(c => c.isActive !== false).length}
+                            </span>
+                        </div>
+                        <span style={{ color: '#64748b', fontSize: '0.85rem' }}>สร้างผ่านปุ่ม “เพิ่มเจ้าหน้าที่” แล้วเลือกบทบาท “ลูกค้า”</span>
+                    </div>
+                    <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                            <thead>
+                                <tr style={{ textAlign: 'left', background: '#f8fafc', color: '#64748b', fontSize: '0.85rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <th style={{ padding: '16px 32px' }}>ชื่อลูกค้า</th>
+                                    <th style={{ padding: '16px 32px' }}>Username</th>
+                                    <th style={{ padding: '16px 32px' }}>โครงการ</th>
+                                    <th style={{ padding: '16px 32px' }}>โฟร์แมนผู้ดูแล</th>
+                                    <th style={{ padding: '16px 32px', textAlign: 'right' }}>จัดการ</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {customerList.filter(c => c.isActive !== false).length === 0 ? (
+                                    <tr><td colSpan={5} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>ยังไม่มีลูกค้า</td></tr>
+                                ) : customerList.filter(c => c.isActive !== false).map(c => (
+                                    <tr key={c.id} style={{ borderBottom: '1px solid #f1f5f9' }} onMouseOver={(e) => e.currentTarget.style.background = '#fcfcfd'} onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}>
+                                        <td style={{ padding: '20px 32px', color: '#0f172a', fontWeight: 700 }}>{c.name || '-'}</td>
+                                        <td style={{ padding: '20px 32px', color: '#64748b' }}>{c.username || '-'}</td>
+                                        <td style={{ padding: '20px 32px' }}>
+                                            {(c.assignedProjects || []).length > 0 ? (c.assignedProjects || []).map((code: string) => {
+                                                const proj = projectList.find(p => p.code === code || p.id === code);
+                                                return <span key={code} style={{ color: '#334155', fontSize: '0.9rem', fontWeight: 600 }}>{proj?.name || code}</span>;
+                                            }) : <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>-</span>}
+                                        </td>
+                                        <td style={{ padding: '20px 32px' }}>
+                                            <span style={{ background: '#e4f5ee', color: '#0a6650', padding: '4px 10px', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 700 }}>
+                                                {(c.responsibleForemanIds || []).length} คน
+                                            </span>
+                                        </td>
+                                        <td style={{ padding: '20px 32px', textAlign: 'right' }}>
+                                            <button onClick={() => openEditModal(c)} style={{ background: 'transparent', border: 'none', color: '#6366f1', cursor: 'pointer', padding: '8px', borderRadius: '8px' }} onMouseOver={(e) => e.currentTarget.style.background = '#eef2ff'} onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}><Edit2 size={20} /></button>
+                                            <button onClick={() => handleDeactivateCustomer(c.id, c.name)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '8px', borderRadius: '8px' }} onMouseOver={(e) => e.currentTarget.style.background = '#fef2f2'} onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}><Trash2 size={20} /></button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
+
             {activeTab !== 'Logs' && activeTab !== 'Costs' && (
                 <MasterDataModal
                     isOpen={isModalOpen}
@@ -865,6 +975,7 @@ const AdminMasterData = () => {
                     type={activeTab as 'Staff' | 'Contractors' | 'Projects'}
                     initialData={editingItem}
                     projects={projectList}
+                    staff={staffList}
                     onSave={handleSave}
                 />
             )}

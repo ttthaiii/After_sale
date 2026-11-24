@@ -11,6 +11,8 @@ import History from './pages/History';
 import Login from './pages/Login';
 import OwnerReview from './pages/OwnerReview';
 import CustomerHandover from './pages/CustomerHandover';
+import CustomerLayout from './layouts/CustomerLayout';
+import CustomerPortal from './pages/portal/CustomerPortal';
 import { AuthProvider } from './context/AuthContext';
 import { WorkOrderProvider } from './context/WorkOrderContext';
 
@@ -28,6 +30,12 @@ function App() {
                                 <Route path="/login" element={<Login />} />
                                 <Route path="/owner-review" element={<OwnerReview />} />
                                 <Route path="/handover" element={<CustomerHandover />} />
+
+                                {/* Customer portal — separate route tree OUTSIDE MainLayout (R2).
+                                    CustomerLayout gates on role === 'Customer'. */}
+                                <Route path="/portal" element={<CustomerLayout />}>
+                                    <Route index element={<CustomerPortal />} />
+                                </Route>
 
                                 <Route path="/" element={<MainLayout />}>
                                     <Route index element={<Navigate to="/dashboard" replace />} />

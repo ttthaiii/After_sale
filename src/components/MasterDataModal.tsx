@@ -14,10 +14,11 @@ interface MasterDataModalProps {
     type: 'Staff' | 'Contractors' | 'Projects';
     initialData?: Staff | Project | Contractor | null;
     projects?: Project[]; // New: Pass projects for selection
+    staff?: Staff[]; // New: foreman list, for customer responsible-foreman binding
     onSave: (data: any) => void;
 }
 
-const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], onSave }: MasterDataModalProps) => {
+const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], staff = [], onSave }: MasterDataModalProps) => {
     const showAlert = useAlert();
     const [formData, setFormData] = useState<any>({});
     const [showStaffPassword, setShowStaffPassword] = useState(false);
@@ -104,6 +105,29 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], on
         } finally {
             setIsSubmitting(false);
         }
+    };
+
+    // Customer-only: responsible foreman binding — auto from the linked project,
+    // plus optional support foremen. Reuses the staff list from AdminMasterData.
+    const foremanStaff = (staff as any[]).filter((s) => s.role === 'Foreman' && s.isActive !== false);
+    const foremanName = (id: string) => foremanStaff.find((f) => f.id === id)?.name || id;
+    const selectedProjectCode: string = (formData.assignedProjects || [])[0] || '';
+    const autoForemanIdsFor = (code: string) =>
+        foremanStaff.filter((f) => (f.assignedProjects || []).includes(code)).map((f) => f.id);
+    const autoForemanIds = autoForemanIdsFor(selectedProjectCode);
+    const responsibleForemanIds: string[] = formData.responsibleForemanIds || [];
+    const selectCustomerProject = (code: string) => {
+        // Picking a project resets the responsible foremen to that project's auto list.
+        setFormData((prev: any) => ({
+            ...prev,
+            assignedProjects: code ? [code] : [],
+            responsibleForemanIds: autoForemanIdsFor(code)
+        }));
+    };
+    const removeForeman = (id: string) =>
+        handleChange('responsibleForemanIds', responsibleForemanIds.filter((x) => x !== id));
+    const addSupportForeman = (id: string) => {
+        if (id && !responsibleForemanIds.includes(id)) handleChange('responsibleForemanIds', [...responsibleForemanIds, id]);
     };
 
     return (
@@ -281,8 +305,10 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], on
                                         <option value="Admin">Admin (ผู้ดูแลระบบ)</option>
                                         <option value="Manager">Manager (ผู้จัดการ)</option>
                                         <option value="Approver">Approver (ผู้อนุมัติ)</option>
+                                        <option value="Customer">ลูกค้า (Customer)</option>
                                     </select>
                                 </div>
+                                {formData.role !== 'Customer' ? (
                                 <div className="form-group">
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                                         <label style={{ fontSize: '0.85rem', fontWeight: 700, color: '#4b5563', margin: 0 }}>
@@ -332,7 +358,68 @@ const MasterDataModal = ({ isOpen, onClose, type, initialData, projects = [], on
                                         {projects.length === 0 && <span style={{ color: '#94a3b8', fontSize: '0.85rem', textAlign: 'center' }}>ไม่มีข้อมูลโครงการ</span>}
                                     </div>
                                 </div>
-                                
+                                ) : (
+                                <>
+                                    {/* Customer: single linked project → auto responsible foremen + optional support */}
+                                    <div className="form-group">
+                                        <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>โครงการของลูกค้า (เลือก 1 โครงการ)</label>
+                                        <select
+                                            value={selectedProjectCode}
+                                            onChange={(e) => selectCustomerProject(e.target.value)}
+                                            style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.95rem', boxSizing: 'border-box' }}
+                                        >
+                                            <option value="">— เลือกโครงการ —</option>
+                                            {projects.map(p => (
+                                                <option key={p.id} value={p.code}>{p.id} — {p.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div className="form-group">
+                                        <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                                            โฟร์แมนผู้รับผิดชอบ <span style={{ color: '#0f8a6a', fontWeight: 700 }}>(อัตโนมัติจากโครงการ)</span>
+                                        </label>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                            {responsibleForemanIds.filter(id => autoForemanIds.includes(id)).map(id => (
+                                                <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#e4f5ee', color: '#0a6650', padding: '4px 10px', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 600 }}>
+                                                    {foremanName(id)}
+                                                    <button type="button" onClick={() => removeForeman(id)} style={{ background: 'none', border: 'none', color: '#0a6650', cursor: 'pointer', fontWeight: 700, padding: 0, lineHeight: 1 }}>✕</button>
+                                                </span>
+                                            ))}
+                                            {!selectedProjectCode && <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>เลือกโครงการเพื่อดึงโฟร์แมนผู้รับผิดชอบ</span>}
+                                            {selectedProjectCode && responsibleForemanIds.filter(id => autoForemanIds.includes(id)).length === 0 && (
+                                                <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>โครงการนี้ยังไม่มีโฟร์แมนผู้รับผิดชอบ</span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="form-group">
+                                        <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                                            โฟร์แมนซัพพอร์ต <span style={{ color: '#64748b', fontWeight: 500 }}>(ออปชั่น)</span>
+                                        </label>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                                            {responsibleForemanIds.filter(id => !autoForemanIds.includes(id)).map(id => (
+                                                <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#eef2ff', color: '#4338ca', padding: '4px 10px', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 600 }}>
+                                                    {foremanName(id)}
+                                                    <button type="button" onClick={() => removeForeman(id)} style={{ background: 'none', border: 'none', color: '#4338ca', cursor: 'pointer', fontWeight: 700, padding: 0, lineHeight: 1 }}>✕</button>
+                                                </span>
+                                            ))}
+                                        </div>
+                                        <select
+                                            value=""
+                                            onChange={(e) => { addSupportForeman(e.target.value); }}
+                                            style={{ width: '100%', padding: '10px 14px', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.95rem', boxSizing: 'border-box' }}
+                                        >
+                                            <option value="">+ เพิ่มโฟร์แมนซัพพอร์ต...</option>
+                                            {foremanStaff.filter((f) => !responsibleForemanIds.includes(f.id)).map((f) => (
+                                                <option key={f.id} value={f.id}>{f.name}</option>
+                                            ))}
+                                        </select>
+                                        <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '6px' }}>เพิ่มคนช่วยดูแลลูกค้ารายนี้โดยเฉพาะ (ไม่บังคับ)</div>
+                                    </div>
+                                </>
+                                )}
+
                                 <div className="form-group">
                                     <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>รูปโปรไฟล์ (Image URL)</label>
                                     <input

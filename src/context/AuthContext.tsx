@@ -11,10 +11,15 @@ import { useAlert } from './AlertContext';
 // records that were synced in before this field existed.
 const resolveUserRole = (userData: any): UserRole => {
     const role = userData.role;
-    if (role === 'Admin' || role === 'Manager' || role === 'Approver' || role === 'Foreman') {
+    if (role === 'Admin' || role === 'Manager' || role === 'Approver' || role === 'Foreman' || role === 'Customer') {
         return role;
     }
-    // Legacy fallback: users still carrying only a Labor code (AM/FM/PE/GOD)
+    // 🔒 Customer safety net (R1): a customer account is tagged AS-CUST and is
+    // never synced to Labor (no roleId). Catch it here even if the `role` string
+    // is somehow missing, so a customer can NEVER fall through to the staff
+    // fallback below and inherit Foreman access.
+    if (userData.systemCode === 'AS-CUST') return 'Customer';
+    // Legacy fallback: staff still carrying only a Labor code (AM/FM/PE/GOD).
     if (userData.roleId === 'AM' || userData.roleId === 'PE') return 'Admin';
     return 'Foreman';
 };
