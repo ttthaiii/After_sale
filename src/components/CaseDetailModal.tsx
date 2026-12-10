@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, MapPin, Phone, Clock, HandHelping, Loader2, User, Building2 } from 'lucide-react';
+import { X, MapPin, Phone, Clock, HandHelping, Loader2, User, Building2, XCircle, Link2 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
@@ -9,6 +9,11 @@ interface CaseDetailModalProps {
     isOpen: boolean;
     onClose: () => void;
     caseItem: any | null;
+    // When present, a foreman can triage the case straight from this detail view
+    // (without claiming first). Each handler closes this modal and opens the matching
+    // triage modal (Reject/Merge), which carries its own confirm step.
+    onReject?: (c: any) => void;
+    onMerge?: (c: any) => void;
 }
 
 const toDate = (ts: any): Date | null => {
@@ -28,7 +33,7 @@ const formatDate = (ts: any): string => {
 // Phase 3B refinement — the foreman reviews the FULL case here before claiming. Claim
 // is a deliberate two-step (รับงาน → ยืนยัน) in-app confirm (NOT window.confirm, which
 // the app's browser pane blocks), so claiming never happens on a single stray tap.
-const CaseDetailModal = ({ isOpen, onClose, caseItem }: CaseDetailModalProps) => {
+const CaseDetailModal = ({ isOpen, onClose, caseItem, onReject, onMerge }: CaseDetailModalProps) => {
     const { user } = useAuth();
     const { projects } = useWorkOrders();
     const [confirming, setConfirming] = useState(false);
@@ -58,6 +63,11 @@ const CaseDetailModal = ({ isOpen, onClose, caseItem }: CaseDetailModalProps) =>
             setClaiming(false);
         }
     };
+
+    // Triage straight from the detail view — hand the case up to the bucket, which
+    // closes this modal and opens the Reject/Merge modal (its own confirm lives there).
+    const goReject = () => { setConfirming(false); setPreview(null); onReject?.(caseItem); };
+    const goMerge = () => { setConfirming(false); setPreview(null); onMerge?.(caseItem); };
 
     const Row = ({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#475569', fontSize: '0.88rem' }}>
@@ -114,18 +124,11 @@ const CaseDetailModal = ({ isOpen, onClose, caseItem }: CaseDetailModalProps) =>
                     )}
                 </div>
 
-                {/* Claim (two-step confirm) — only for cases still waiting. */}
+                {/* Actions — only for cases still waiting. Claim is a two-step in-app confirm;
+                    รีเจค / ผสาน hand off to their own modals, each with its own confirm step. */}
                 {isOpenStatus && (
                     <div style={{ padding: '14px 20px', borderTop: '1px solid #f1f5f9' }}>
-                        {!confirming ? (
-                            <button
-                                type="button"
-                                onClick={() => setConfirming(true)}
-                                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', background: '#0f8a6a', color: '#fff', border: 'none', borderRadius: '12px', padding: '12px', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer' }}
-                            >
-                                <HandHelping size={18} /> รับงานนี้
-                            </button>
-                        ) : (
+                        {confirming ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                 <div style={{ textAlign: 'center', color: '#0f172a', fontWeight: 700, fontSize: '0.9rem' }}>ยืนยันรับงานเคสนี้?</div>
                                 <div style={{ display: 'flex', gap: '10px' }}>
@@ -134,6 +137,38 @@ const CaseDetailModal = ({ isOpen, onClose, caseItem }: CaseDetailModalProps) =>
                                         {claiming ? <Loader2 size={16} className="animate-spin" /> : <HandHelping size={16} />} ยืนยันรับงาน
                                     </button>
                                 </div>
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setConfirming(true)}
+                                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', background: '#0f8a6a', color: '#fff', border: 'none', borderRadius: '12px', padding: '12px', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer' }}
+                                >
+                                    <HandHelping size={18} /> รับงานนี้
+                                </button>
+
+                                {(onReject || onMerge) && (
+                                    <>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#94a3b8', fontSize: '0.72rem', fontWeight: 600 }}>
+                                            <span style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+                                            หรือจัดการเคสนี้เลย
+                                            <span style={{ flex: 1, height: '1px', background: '#e2e8f0' }} />
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '10px' }}>
+                                            {onReject && (
+                                                <button type="button" onClick={goReject} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px', background: '#fff', color: '#dc2626', border: '1px solid #fecaca', borderRadius: '12px', padding: '11px', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}>
+                                                    <XCircle size={16} /> รีเจค
+                                                </button>
+                                            )}
+                                            {onMerge && (
+                                                <button type="button" onClick={goMerge} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px', background: '#fff', color: '#7c3aed', border: '1px solid #ddd6fe', borderRadius: '12px', padding: '11px', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}>
+                                                    <Link2 size={16} /> ผสาน
+                                                </button>
+                                            )}
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         )}
                     </div>

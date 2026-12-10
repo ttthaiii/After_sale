@@ -244,7 +244,13 @@ const CustomerCaseBucket = () => {
                 </div>
             )}
 
-            <CaseDetailModal isOpen={!!detailTarget} onClose={() => setDetailTarget(null)} caseItem={detailTarget} />
+            <CaseDetailModal
+                isOpen={!!detailTarget}
+                onClose={() => setDetailTarget(null)}
+                caseItem={detailTarget}
+                onReject={(c) => { setDetailTarget(null); setRejectTarget(c); }}
+                onMerge={(c) => { setDetailTarget(null); setMergeTarget(c); }}
+            />
             <RejectCaseModal isOpen={!!rejectTarget} onClose={() => setRejectTarget(null)} caseItem={rejectTarget} />
             <MergeCaseModal isOpen={!!mergeTarget} onClose={() => setMergeTarget(null)} caseItem={mergeTarget} />
             {/* ต่อยอด (Phase C): open a WO form SEEDED from the case. The modal itself tags the
