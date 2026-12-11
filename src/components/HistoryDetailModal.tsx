@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import type { CSSProperties } from 'react';
 import { FileText, Download, Camera, User, UserCheck, CheckCircle, Clock, Activity, ChevronDown, Printer, Star, RotateCcw } from 'lucide-react';
 import { WorkOrder, MasterTask, Project, Staff, Contractor } from '../types';
 import { formatDate, formatDateTime } from '../utils/date';
@@ -8,6 +9,10 @@ import { collection, getDocs } from 'firebase/firestore';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { gridCols } from './ui/responsiveGrid';
 import { ModalCloseButton } from './ui/ModalCloseButton';
+import letterhead from '../assets/letterhead.jpg';
+
+// Default signer for the after-sales management signature column (editable before print)
+const DEFAULT_MANAGER_NAME = 'คุณ สุพรต พฤษวานิช';
 
 interface HistoryDetailModalProps {
     isOpen: boolean;
@@ -24,6 +29,8 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
     const isMobile = useIsMobile();
     const [taskRevisions, setTaskRevisions] = useState<Record<string, any[]>>({});
     const [selectedRevisions, setSelectedRevisions] = useState<Record<string, string>>({});
+    // Editable signer names (override the auto-filled defaults before printing). undefined = use computed default.
+    const [sigNames, setSigNames] = useState<{ reporter?: string; foreman?: string; manager?: string }>({});
 
     const getSubtaskId = (tId: string): string => {
         if (tId) {
@@ -632,6 +639,21 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                         margin-top: 50px !important;
                         page-break-inside: avoid !important;
                     }
+                    /* Keep the letterhead + title header block together on the first printed page */
+                    #print-area-modal-content > div:first-of-type {
+                        page-break-inside: avoid !important;
+                    }
+                    /* Editable signer names print as clean text (no input chrome) */
+                    .sig-input {
+                        border: none !important;
+                        outline: none !important;
+                        background: transparent !important;
+                        text-align: center !important;
+                    }
+                }
+                /* Trim the browser's default print margins so the auto date/title header has less room */
+                @page {
+                    margin: 10mm 12mm;
                 }
             `}</style>
             <div 
@@ -642,8 +664,17 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                     boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
                 }}
             >
-                {/* Header */}
-                <div style={{ padding: isMobile ? '16px' : '24px 32px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center', gap: isMobile ? '12px' : 0, background: workOrder.status === 'Rejected' ? '#fffafb' : '#f8fafc' }}>
+                {/* Header: company letterhead (left) + title (right) on the same row — matches the official delivery doc */}
+                <div style={{ padding: isMobile ? '16px' : '20px 32px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center', gap: isMobile ? '14px' : '20px', background: workOrder.status === 'Rejected' ? '#fffafb' : '#ffffff' }}>
+                    {/* Letterhead (left) */}
+                    <div style={{ flexShrink: 0 }}>
+                        <img
+                            src={letterhead}
+                            alt="T.T.S. Engineering (2004) Co., Ltd."
+                            style={{ width: '100%', maxWidth: isMobile ? '100%' : '340px', height: 'auto', display: 'block' }}
+                        />
+                    </div>
+                    {/* Title block (right) */}
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '4px', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a' }}>
@@ -1393,42 +1424,73 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                         </div>
                     </div>
 
-                    {/* Signatures */}
-                    <div style={{
-                        display: 'flex',
-                        flexDirection: isMobile ? 'column' : 'row',
-                        justifyContent: 'space-between',
-                        alignItems: isMobile ? 'stretch' : 'flex-start',
-                        gap: isMobile ? '24px' : 0,
-                        marginTop: '2.5rem',
-                        paddingTop: '2rem',
-                        borderTop: '1px dashed #cbd5e1'
-                    }} className="print-signatures">
-                        <div style={{ textAlign: 'center', width: isMobile ? '100%' : '200px' }}>
-                            <div style={{ height: '40px', borderBottom: '1px solid #475569', marginBottom: '8px' }}></div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b' }}>ลงชื่อ: {workOrder.reporterName ? (workOrder.reporterName.startsWith('คุณ') ? workOrder.reporterName : `คุณ${workOrder.reporterName}`) : 'ผู้แจ้งซ่อม'}</div>
-                            <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>นิติบุคคล / ผู้แจ้งซ่อม</div>
-                        </div>
-                        <div style={{ textAlign: 'center', width: isMobile ? '100%' : '200px' }}>
-                            <div style={{ height: '40px', borderBottom: '1px solid #475569', marginBottom: '8px' }}></div>
-                            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b' }}>
-                                {(() => {
-                                    const foremanTask = (clickedTask && clickedTask.responsibleStaffIds && clickedTask.responsibleStaffIds.length > 0) ? clickedTask : allTasks.find(t => t && t.responsibleStaffIds && t.responsibleStaffIds.length > 0);
-                                    const fId = foremanTask?.responsibleStaffIds?.[0];
-                                    const foreman = staff.find(s => s.id === fId);
-                                    return `ลงชื่อ: ${foreman ? (foreman.name.startsWith('คุณ') ? foreman.name : `คุณ${foreman.name}`) : 'โฟร์แมนผู้ส่งมอบ'}`;
-                                })()}
-                            </div>
-                            <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>โฟร์แมนผู้ควบคุมงาน</div>
-                        </div>
+                    {/* Editable hint (screen only) */}
+                    <div className="no-print" style={{ marginTop: '2rem', fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700, textAlign: 'center' }}>
+                        ✎ แก้ไขชื่อผู้ลงนามได้ก่อนกดพิมพ์ — ช่องที่เว้นว่างจะพิมพ์ตามค่าที่ระบบดึงให้
                     </div>
+
+                    {/* Signatures */}
+                    {(() => {
+                        const reporterDefault = workOrder.reporterName
+                            ? (workOrder.reporterName.startsWith('คุณ') ? workOrder.reporterName : `คุณ${workOrder.reporterName}`)
+                            : '';
+                        const foremanTask = (clickedTask && clickedTask.responsibleStaffIds && clickedTask.responsibleStaffIds.length > 0)
+                            ? clickedTask
+                            : allTasks.find(t => t && t.responsibleStaffIds && t.responsibleStaffIds.length > 0);
+                        const foreman = staff.find(s => s.id === foremanTask?.responsibleStaffIds?.[0]);
+                        const foremanDefault = foreman
+                            ? (foreman.name.startsWith('คุณ') ? foreman.name : `คุณ${foreman.name}`)
+                            : '';
+                        const company = 'บริษัท ที.ที.เอส เอ็นจิเนียริ่ง(2004) จำกัด';
+
+                        const colStyle: CSSProperties = { textAlign: 'center', width: isMobile ? '100%' : '31%' };
+                        const inputStyle: CSSProperties = {
+                            width: '100%', textAlign: 'center', border: 'none', borderBottom: '1px dashed #cbd5e1',
+                            outline: 'none', background: 'transparent', fontSize: '0.8rem', fontWeight: 800,
+                            color: '#1e293b', padding: '1px 2px', fontFamily: 'inherit'
+                        };
+                        const roleStyle: CSSProperties = { fontSize: '0.7rem', color: '#64748b', fontWeight: 600, marginTop: '4px' };
+
+                        // NOTE: plain function (not a component) so React keeps the same <input> nodes
+                        // across re-renders — otherwise focus is lost on every keystroke.
+                        const sigCol = (key: string, value: string, onChange: (v: string) => void, placeholder: string, role: string, sub?: string) => (
+                            <div key={key} style={colStyle}>
+                                <div style={{ height: '40px', borderBottom: '1px solid #475569', marginBottom: '8px' }}></div>
+                                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: '4px' }}>
+                                    <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#1e293b', whiteSpace: 'nowrap' }}>ลงชื่อ:</span>
+                                    <input className="sig-input" value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} style={inputStyle} />
+                                </div>
+                                <div style={roleStyle}>{role}</div>
+                                {sub && <div style={{ fontSize: '0.68rem', color: '#94a3b8', fontWeight: 600 }}>{sub}</div>}
+                            </div>
+                        );
+
+                        return (
+                            <div style={{
+                                display: 'flex',
+                                flexDirection: isMobile ? 'column' : 'row',
+                                justifyContent: 'space-between',
+                                alignItems: isMobile ? 'stretch' : 'flex-start',
+                                gap: isMobile ? '24px' : 0,
+                                marginTop: '1rem',
+                                paddingTop: '2rem',
+                                borderTop: '1px dashed #cbd5e1'
+                            }} className="print-signatures">
+                                {sigCol('sig-reporter', sigNames.reporter ?? reporterDefault, v => setSigNames(p => ({ ...p, reporter: v })), 'ผู้แจ้งซ่อม', 'นิติบุคคล / ผู้แจ้งซ่อม')}
+                                {sigCol('sig-foreman', sigNames.foreman ?? foremanDefault, v => setSigNames(p => ({ ...p, foreman: v })), 'โฟร์แมนผู้ส่งมอบ', 'โฟร์แมนผู้ควบคุมงาน', company)}
+                                {sigCol('sig-manager', sigNames.manager ?? DEFAULT_MANAGER_NAME, v => setSigNames(p => ({ ...p, manager: v })), 'ผู้จัดการแผนบริหารหลังการขาย', 'ผู้จัดการแผนบริหารหลังการขาย', company)}
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
 
             {/* Footer / Actions */}
-                <div style={{ padding: '24px 32px', borderTop: '1px solid #f1f5f9', background: '#fcfcfd', display: 'flex', justifyContent: 'flex-start', alignItems: 'center' }}>
+                <div className="no-print" style={{ padding: '24px 32px', borderTop: '1px solid #f1f5f9', background: '#fcfcfd', display: 'flex', justifyContent: 'flex-start', alignItems: 'center' }}>
                     <div style={{ display: 'flex', gap: '1rem' }}>
-                        <button style={{
+                        <button
+                            onClick={() => window.print()}
+                            style={{
                             padding: '12px 24px', background: '#ffffff', border: '1px solid #e2e8f0',
                             borderRadius: '14px', fontSize: '0.9rem', fontWeight: 800, color: '#475569',
                             cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s'
