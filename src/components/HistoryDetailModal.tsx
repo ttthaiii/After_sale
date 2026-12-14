@@ -14,6 +14,31 @@ import letterhead from '../assets/letterhead.jpg';
 // Default signer for the after-sales management signature column (editable before print)
 const DEFAULT_MANAGER_NAME = 'คุณ สุพรต พฤษวานิช';
 
+// Save an image URL to the user's device. Firebase Storage URLs are cross-origin, so the
+// <a download> attribute is ignored by the browser — fetch the bytes and save the blob
+// instead. Falls back to opening the image in a new tab if the fetch is blocked (e.g. CORS).
+const downloadImage = async (url: string, baseName: string) => {
+    try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const ext = blob.type && blob.type.startsWith('image/')
+            ? '.' + blob.type.slice(6).replace('jpeg', 'jpg')
+            : '.jpg';
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = `${baseName}${ext}`.replace(/[\\/:*?"<>|]+/g, '_');
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+        console.error('Image download failed, opening in new tab:', err);
+        window.open(url, '_blank', 'noopener');
+    }
+};
+
 interface HistoryDetailModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -31,6 +56,28 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
     const [selectedRevisions, setSelectedRevisions] = useState<Record<string, string>>({});
     // Editable signer names (override the auto-filled defaults before printing). undefined = use computed default.
     const [sigNames, setSigNames] = useState<{ reporter?: string; foreman?: string; manager?: string }>({});
+
+    // Overlay button to save a Before/After photo to the device (hidden when printing).
+    // NOTE: plain function (not a component) so it doesn't remount on every render.
+    const photoDownloadBtn = (url: string, baseName: string) => (
+        <button
+            type="button"
+            className="no-print"
+            onClick={(e) => { e.stopPropagation(); downloadImage(url, baseName); }}
+            title="ดาวน์โหลดรูปลงเครื่อง"
+            aria-label="ดาวน์โหลดรูปลงเครื่อง"
+            style={{
+                position: 'absolute', top: '12px', right: '12px', zIndex: 2,
+                display: 'flex', alignItems: 'center', gap: '6px',
+                background: 'rgba(15, 23, 42, 0.8)', color: '#fff',
+                border: 'none', borderRadius: '8px', padding: '6px 10px',
+                fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer',
+                backdropFilter: 'blur(4px)'
+            }}
+        >
+            <Download size={14} /> บันทึก
+        </button>
+    );
 
     const getSubtaskId = (tId: string): string => {
         if (tId) {
@@ -916,6 +963,16 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                 const reports = currentRevObj?.dailyReports || [];
                                 const performance = getSLAPerformance(task as any, reports, taskRevisions[task.id]);
 
+                                // Resolve the Before/After photo URLs once so both the <img> and the
+                                // download button can use them (same logic as the After box below).
+                                const beforeUrl: string | null = task.beforePhotoUrl || null;
+                                const afterUrl: string | null = (() => {
+                                    const completionReport = reports.find((h: any) => h.progress === 100);
+                                    let completionPhoto = completionReport ? getPhotoFromReport(completionReport) : null;
+                                    if (!completionPhoto && reports.length > 0) completionPhoto = getPhotoFromReport(reports[0]);
+                                    return completionPhoto || (selectedRevId === (task.currentRevision || 'rev00') ? task.afterPhotoUrl : null) || null;
+                                })();
+
                                 const latestRevId = taskRevisions[task.id]?.[0]?.id || task.currentRevision || 'rev00';
                                 const isSelectedRevRejected = selectedRevId !== latestRevId && (taskRevisions[task.id]?.length ?? 0) > 1;
                                 const revRejectReason = (currentRevObj as any).rejectReason || task.rejectReason;
@@ -1219,9 +1276,10 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                         <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem' }}>
                                             <div style={{ position: 'relative' }}>
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(15, 23, 42, 0.8)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>BEFORE</div>
+                                                {beforeUrl && photoDownloadBtn(beforeUrl, `BEFORE_${workOrder.id}_${getSubtaskId(task.id)}`)}
                                                 <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                    {task.beforePhotoUrl ? (
-                                                        <img loading="lazy" src={task.beforePhotoUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="Before" />
+                                                    {beforeUrl ? (
+                                                        <img loading="lazy" src={beforeUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="Before" />
                                                     ) : (
                                                         <div style={{ textAlign: 'center', color: '#cbd5e1' }}>
                                                             <Camera size={32} style={{ marginBottom: '8px' }} />
@@ -1234,28 +1292,16 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: (workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'rgba(239, 68, 68, 0.9)' : 'rgba(16, 185, 129, 0.9)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>
                                                     {(workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'REJECTED' : 'AFTER'}
                                                 </div>
+                                                {afterUrl && photoDownloadBtn(afterUrl, `AFTER_${workOrder.id}_${getSubtaskId(task.id)}`)}
                                                 <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                    {(() => {
-                                                        const completionReport = reports.find((h: any) => h.progress === 100);
-                                                        let completionPhoto = completionReport ? getPhotoFromReport(completionReport) : null;
-                                                        
-                                                        if (!completionPhoto && reports.length > 0) {
-                                                            completionPhoto = getPhotoFromReport(reports[0]);
-                                                        }
-                                                        
-                                                        const displayPhoto = completionPhoto || (selectedRevId === (task.currentRevision || 'rev00') ? task.afterPhotoUrl : null);
-
-                                                        if (displayPhoto) {
-                                                            return <img loading="lazy" src={displayPhoto} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="After" />;
-                                                        }
-
-                                                        return (
-                                                            <div style={{ textAlign: 'center', color: '#cbd5e1', padding: '20px' }}>
-                                                                <Camera size={32} style={{ marginBottom: '8px' }} />
-                                                                <div style={{ fontSize: '0.8rem' }}>{(workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'ระงับการดำเนินการ' : 'ไม่มีรูปภาพเมื่อครบ 100%'}</div>
-                                                            </div>
-                                                        );
-                                                    })()}
+                                                    {afterUrl ? (
+                                                        <img loading="lazy" src={afterUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="After" />
+                                                    ) : (
+                                                        <div style={{ textAlign: 'center', color: '#cbd5e1', padding: '20px' }}>
+                                                            <Camera size={32} style={{ marginBottom: '8px' }} />
+                                                            <div style={{ fontSize: '0.8rem' }}>{(workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'ระงับการดำเนินการ' : 'ไม่มีรูปภาพเมื่อครบ 100%'}</div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>
