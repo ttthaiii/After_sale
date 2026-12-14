@@ -14,27 +14,49 @@ import letterhead from '../assets/letterhead.jpg';
 // Default signer for the after-sales management signature column (editable before print)
 const DEFAULT_MANAGER_NAME = 'คุณ สุพรต พฤษวานิช';
 
-// Save an image URL to the user's device. Firebase Storage URLs are cross-origin, so the
-// <a download> attribute is ignored by the browser — fetch the bytes and save the blob
-// instead. Falls back to opening the image in a new tab if the fetch is blocked (e.g. CORS).
-const downloadImage = async (url: string, baseName: string) => {
+// Save a Before/After photo to the user's device in one tap.
+//
+// Fetches the image bytes (REQUIRES a CORS policy on the Storage bucket allowing the app
+// origin — the <a download> attribute is ignored cross-origin, and a tainted <canvas> can't
+// export either):
+//   • Mobile (preferShare): open the native share sheet → "Save to Photos" (lands in gallery).
+//   • Desktop: trigger a normal file download.
+//   • If the fetch is blocked (CORS not set yet): fall back to opening the image in a new tab.
+const saveImageToDevice = async (url: string, baseName: string, preferShare: boolean) => {
     try {
-        const res = await fetch(url);
+        // cache:'reload' forces a fresh CORS request. Without it, fetch() can reuse the
+        // non-CORS response the <img> already cached for this URL, which fails the CORS check.
+        const res = await fetch(url, { cache: 'reload' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const ext = blob.type && blob.type.startsWith('image/')
             ? '.' + blob.type.slice(6).replace('jpeg', 'jpg')
             : '.jpg';
+        const filename = `${baseName}${ext}`.replace(/[\\/:*?"<>|]+/g, '_');
+        const file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
+
+        // Mobile: hand the file to the OS share sheet (→ "Save to Photos" / "บันทึกภาพ").
+        if (preferShare && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+            try {
+                await navigator.share({ files: [file] });
+                return;
+            } catch (shareErr: any) {
+                if (shareErr?.name === 'AbortError') return; // user dismissed the sheet
+                // otherwise fall through to download
+            }
+        }
+
+        // Desktop (or share unavailable): normal file download.
         const objectUrl = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = objectUrl;
-        a.download = `${baseName}${ext}`.replace(/[\\/:*?"<>|]+/g, '_');
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(objectUrl);
     } catch (err) {
-        console.error('Image download failed, opening in new tab:', err);
+        console.error('Image save failed (CORS not set on bucket?), opening in new tab:', err);
         window.open(url, '_blank', 'noopener');
     }
 };
@@ -57,15 +79,15 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
     // Editable signer names (override the auto-filled defaults before printing). undefined = use computed default.
     const [sigNames, setSigNames] = useState<{ reporter?: string; foreman?: string; manager?: string }>({});
 
-    // Overlay button to save a Before/After photo to the device (hidden when printing).
+    // Overlay button that saves the photo to the device in one tap (hidden when printing).
     // NOTE: plain function (not a component) so it doesn't remount on every render.
-    const photoDownloadBtn = (url: string, baseName: string) => (
+    const photoSaveBtn = (url: string, baseName: string) => (
         <button
             type="button"
             className="no-print"
-            onClick={(e) => { e.stopPropagation(); downloadImage(url, baseName); }}
-            title="ดาวน์โหลดรูปลงเครื่อง"
-            aria-label="ดาวน์โหลดรูปลงเครื่อง"
+            onClick={(e) => { e.stopPropagation(); saveImageToDevice(url, baseName, isMobile); }}
+            title="บันทึกรูปลงเครื่อง"
+            aria-label="บันทึกรูปลงเครื่อง"
             style={{
                 position: 'absolute', top: '12px', right: '12px', zIndex: 2,
                 display: 'flex', alignItems: 'center', gap: '6px',
@@ -1276,7 +1298,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                         <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem' }}>
                                             <div style={{ position: 'relative' }}>
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(15, 23, 42, 0.8)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>BEFORE</div>
-                                                {beforeUrl && photoDownloadBtn(beforeUrl, `BEFORE_${workOrder.id}_${getSubtaskId(task.id)}`)}
+                                                {beforeUrl && photoSaveBtn(beforeUrl, `BEFORE_${workOrder.id}_${getSubtaskId(task.id)}`)}
                                                 <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                     {beforeUrl ? (
                                                         <img loading="lazy" src={beforeUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="Before" />
@@ -1292,7 +1314,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: (workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'rgba(239, 68, 68, 0.9)' : 'rgba(16, 185, 129, 0.9)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>
                                                     {(workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'REJECTED' : 'AFTER'}
                                                 </div>
-                                                {afterUrl && photoDownloadBtn(afterUrl, `AFTER_${workOrder.id}_${getSubtaskId(task.id)}`)}
+                                                {afterUrl && photoSaveBtn(afterUrl, `AFTER_${workOrder.id}_${getSubtaskId(task.id)}`)}
                                                 <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                     {afterUrl ? (
                                                         <img loading="lazy" src={afterUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="After" />
@@ -1575,6 +1597,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                     </div>
                 </div>
             </div>
+
         </div>
     );
 };
