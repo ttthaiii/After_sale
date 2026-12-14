@@ -18,9 +18,7 @@ import { fileURLToPath } from "url";
 
 // ---- ใบงานที่จะซ่อน (= doc id ใน collection workOrders) ----
 const TARGET_IDS = [
-  "M110-2026-WOA-0001",
-  "M110-2026-WOA-0005",
-  "M110-2026-WOA-0002",
+  "TBN-2026-WOA-0002",
 ];
 
 // ---- โหลด .env แบบเดียวกับ scripts อื่น ----
