@@ -643,6 +643,28 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                     #print-area-modal-content > div:first-of-type {
                         page-break-inside: avoid !important;
                     }
+                    /* Compact print mode — aim to fit a single-task delivery doc on one A4 page */
+                    #print-area-modal-content {
+                        zoom: 0.8;
+                    }
+                    .print-content {
+                        padding: 6px 2px !important;
+                    }
+                    .print-photo-box {
+                        aspect-ratio: auto !important;
+                        height: 135px !important;
+                    }
+                    .print-cards {
+                        margin-bottom: 10px !important;
+                        gap: 12px !important;
+                    }
+                    .print-cards > div {
+                        padding: 12px !important;
+                    }
+                    .print-section {
+                        margin: 10px 0 0 0 !important;
+                        padding: 14px !important;
+                    }
                     /* Editable signer names print as clean text (no input chrome) */
                     .sig-input {
                         border: none !important;
@@ -675,9 +697,9 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                         />
                     </div>
                     {/* Title block (right) */}
-                    <div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a' }}>
+                            <span style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a', whiteSpace: 'nowrap' }}>
                                 {workOrder.status === 'Rejected' ? 'รายละเอียดการปฏิเสธงาน (Rejected Details)' : 'สรุปผลการดำเนินงาน (Work Summary)'}
                             </span>
                             {renderStatusBadge()}
@@ -737,9 +759,9 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                 </div>
 
                 {/* Content */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: isMobile ? '16px' : '32px' }}>
+                <div className="print-content" style={{ flex: 1, overflowY: 'auto', padding: isMobile ? '16px' : '32px' }}>
                     {/* Summary Info Cards */}
-                    <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem', marginBottom: '1.5rem' }}>
+                    <div className="print-cards" style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem', marginBottom: '1.5rem' }}>
                         <div style={{ background: '#f8fafc', padding: '20px', borderRadius: '20px', border: '1px solid #e2e8f0' }}>
                             <div style={{ color: '#94a3b8', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', marginBottom: '8px' }}>ยูนิตและสถานที่</div>
                             <div style={{ fontWeight: 800, color: '#1e293b', fontSize: '1.1rem' }}>{workOrder.locationName}</div>
@@ -752,7 +774,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                         </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem', marginBottom: '2.5rem' }}>
+                    <div className="print-cards" style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem', marginBottom: '2.5rem' }}>
                         <div style={{ background: '#ffffff', padding: '20px', borderRadius: '20px', border: '1px solid #e2e8f0', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
                             <div style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 <User size={14} /> ผู้แจ้งซ่อม / นิติ
@@ -1197,7 +1219,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                         <div style={{ display: 'grid', gridTemplateColumns: gridCols(isMobile, '1fr 1fr'), gap: '1.5rem' }}>
                                             <div style={{ position: 'relative' }}>
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: 'rgba(15, 23, 42, 0.8)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>BEFORE</div>
-                                                <div style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                     {task.beforePhotoUrl ? (
                                                         <img loading="lazy" src={task.beforePhotoUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt="Before" />
                                                     ) : (
@@ -1212,7 +1234,7 @@ const HistoryDetailModal = ({ isOpen, onClose, workOrder, projects, staff, curre
                                                 <div style={{ position: 'absolute', top: '12px', left: '12px', background: (workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'rgba(239, 68, 68, 0.9)' : 'rgba(16, 185, 129, 0.9)', color: 'white', padding: '4px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 800, zIndex: 1, backdropFilter: 'blur(4px)' }}>
                                                     {(workOrder.status === 'Rejected' || currentRevObj.status === 'rejected') ? 'REJECTED' : 'AFTER'}
                                                 </div>
-                                                <div style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                <div className="print-photo-box" style={{ width: '100%', aspectRatio: '16/10', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                     {(() => {
                                                         const completionReport = reports.find((h: any) => h.progress === 100);
                                                         let completionPhoto = completionReport ? getPhotoFromReport(completionReport) : null;
