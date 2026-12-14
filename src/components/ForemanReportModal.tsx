@@ -506,43 +506,50 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
 
     // Real Image Upload with Compression
     const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file || !uploadTarget) return;
+        const files = e.target.files;
+        if (!files || files.length === 0 || !uploadTarget) return;
 
         setIsUploading(true);
         try {
             const { groupId, itemId } = uploadTarget;
-            const fileExt = file.name.split('.').pop();
-            const fileName = `defect_${Date.now()}.${fileExt}`;
-            const storagePath = `work_orders/${formState.id}/defects/${fileName}`;
-            const storageRef = ref(storage, storagePath);
+            const uploadedURLs: string[] = [];
 
-            // 1. บีบอัดรูปภาพก่อนอัปโหลด (ประหยัดพื้นที่และ Egress)
-            const compressedFile = await compressImage(file, 1280, 0.7);
+            // อัปโหลดทีละรูป (บีบอัดก่อน) แล้วเก็บ URL ไว้ append รวดเดียว
+            for (const file of Array.from(files)) {
+                const fileExt = file.name.split('.').pop();
+                const fileName = `defect_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${fileExt}`;
+                const storagePath = `work_orders/${formState.id}/defects/${fileName}`;
+                const storageRef = ref(storage, storagePath);
 
-            // 2. ตั้งค่า Cache Control 
-            const metadata = {
-                cacheControl: 'public, max-age=31536000',
-                contentType: compressedFile.type || 'image/jpeg',
-            };
+                // 1. บีบอัดรูปภาพก่อนอัปโหลด (ประหยัดพื้นที่และ Egress)
+                const compressedFile = await compressImage(file, 1280, 0.7);
 
-            const snapshot = await uploadBytes(storageRef, compressedFile, metadata);
-            const downloadURL = await getDownloadURL(snapshot.ref);
+                // 2. ตั้งค่า Cache Control
+                const metadata = {
+                    cacheControl: 'public, max-age=31536000',
+                    contentType: compressedFile.type || 'image/jpeg',
+                };
 
-            setGroups(groups.map(g => {
-                if (g.id === groupId) {
-                    return {
-                        ...g,
-                        items: g.items.map(i => {
-                            if (i.id === itemId) {
-                                return { ...i, images: [...i.images, downloadURL] };
-                            }
-                            return i;
-                        })
-                    };
-                }
-                return g;
-            }));
+                const snapshot = await uploadBytes(storageRef, compressedFile, metadata);
+                uploadedURLs.push(await getDownloadURL(snapshot.ref));
+            }
+
+            if (uploadedURLs.length > 0) {
+                setGroups(prev => prev.map(g => {
+                    if (g.id === groupId) {
+                        return {
+                            ...g,
+                            items: g.items.map(i => {
+                                if (i.id === itemId) {
+                                    return { ...i, images: [...i.images, ...uploadedURLs] };
+                                }
+                                return i;
+                            })
+                        };
+                    }
+                    return g;
+                }));
+            }
         } catch (error) {
             console.error('Upload failed:', error);
             await showAlert('อัปโหลดรูปภาพไม่สำเร็จ');
@@ -1822,6 +1829,7 @@ const ForemanReportModal = ({ isOpen, onClose, locationName = '', initialWorkTyp
                             id="hidden-file-input"
                             type="file"
                             accept="image/*"
+                            multiple
                             style={{ display: 'none' }}
                             onChange={handleImageUpload}
                         />
