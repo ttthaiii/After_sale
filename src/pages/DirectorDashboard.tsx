@@ -785,6 +785,21 @@ const DirectorDashboard = () => {
                         </p>
                     </div>
                 </div>
+                <button
+                    onClick={() => navigate('/director/satisfaction')}
+                    style={{
+                        display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer',
+                        background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '14px',
+                        padding: '12px 18px', fontFamily: 'inherit', color: '#b45309', fontWeight: 800,
+                        fontSize: '0.92rem', boxShadow: '0 1px 3px rgba(0,0,0,0.04)', transition: 'all 0.15s',
+                    }}
+                    onMouseOver={(e) => { e.currentTarget.style.background = '#fef3c7'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
+                    onMouseOut={(e) => { e.currentTarget.style.background = '#fffbeb'; e.currentTarget.style.transform = 'none'; }}
+                >
+                    <Star size={18} fill="#f59e0b" style={{ stroke: 'none' }} />
+                    รายงานความพึงพอใจลูกค้า (สรุปปี)
+                    <ChevronRight size={16} />
+                </button>
             </div>
 
             {/* ── Page-level filter — scopes the WHOLE dashboard (one scopedWOs input) ── */}

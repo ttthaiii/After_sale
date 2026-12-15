@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './layouts/MainLayout';
 import Dashboard from './pages/Dashboard';
 import DirectorDashboard from './pages/DirectorDashboard';
+import CustomerSatisfactionReport from './pages/CustomerSatisfactionReport';
 import Entry from './pages/Entry';
 import SLAMonitor from './pages/SLAMonitor';
 import DailyReport from './pages/DailyReport';
@@ -41,6 +42,7 @@ function App() {
                                     <Route index element={<Navigate to="/dashboard" replace />} />
                                     <Route path="dashboard" element={<Dashboard />} />
                                     <Route path="director" element={<DirectorDashboard />} />
+                                    <Route path="director/satisfaction" element={<CustomerSatisfactionReport />} />
                                     <Route path="work-orders" element={<Entry />} />
                                     <Route path="sla-monitor" element={<SLAMonitor />} />
                                     <Route path="daily-report" element={<DailyReport />} />
