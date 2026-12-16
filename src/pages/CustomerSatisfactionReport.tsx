@@ -371,7 +371,7 @@ const CustomerSatisfactionReport = () => {
                 };
                 SAT_DIMS.forEach((d) => { row[d.label] = Number(w.satisfactionSurvey?.[d.key]) || ''; });
                 row['เฉลี่ย'] = getSatisfactionAverage(w.satisfactionSurvey) || '';
-                row['ผู้ประเมิน'] = w.satisfactionSurvey?.respondentName || '';
+                row['ผู้ประเมิน'] = w.satisfactionSurvey?.respondentName || w.reporterName || '';
                 row['วันประเมิน'] = fmtThaiDate(w.satisfactionSurvey?.submittedAt);
                 row['ความคิดเห็น'] = (w.notes || '').trim();
                 return row;
@@ -704,7 +704,7 @@ const CsatDrillModal = ({ title, wos, onClose, getForemanName }: { title: string
                                                 </div>
                                             );
                                         })}
-                                        <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600, marginTop: '6px' }}>ประเมิน {fmtThaiDate(w.satisfactionSurvey?.submittedAt)}{w.satisfactionSurvey?.respondentName ? <> · โดย <span style={{ color: '#475569', fontWeight: 700 }}>{w.satisfactionSurvey.respondentName}</span></> : ''}</div>
+                                        <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600, marginTop: '6px' }}>ประเมิน {fmtThaiDate(w.satisfactionSurvey?.submittedAt)}{(w.satisfactionSurvey?.respondentName || w.reporterName) ? <> · โดย <span style={{ color: '#475569', fontWeight: 700 }}>{w.satisfactionSurvey?.respondentName || w.reporterName}</span></> : ''}</div>
 
                                         {/* Who did it + work timeline (click to reveal) */}
                                         <button className="no-print" onClick={() => setShowDetail((p) => ({ ...p, [w.id]: !p[w.id] }))}

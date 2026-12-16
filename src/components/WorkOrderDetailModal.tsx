@@ -262,7 +262,7 @@ const WorkOrderDetailModal = ({
                                         </div>
                                         {(wo.satisfactionSurvey.respondentName || wo.satisfactionSurvey.submittedAt) && (
                                             <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px dashed #e2e8f0', fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>
-                                                {wo.satisfactionSurvey.respondentName ? <>ผู้ประเมิน: <span style={{ color: '#1e293b' }}>{wo.satisfactionSurvey.respondentName}</span></> : 'ผู้ประเมิน: ไม่ระบุ'}
+                                                {(wo.satisfactionSurvey.respondentName || wo.reporterName) ? <>ผู้ประเมิน: <span style={{ color: '#1e293b' }}>{wo.satisfactionSurvey.respondentName || wo.reporterName}</span></> : 'ผู้ประเมิน: ไม่ระบุ'}
                                             </div>
                                         )}
                                     </div>

@@ -26,7 +26,8 @@ const satisfactionCols = (wo: any): Record<string, any> => {
         'พอใจ: มืออาชีพโฟร์แมน': s?.foremanProfessionalism ?? '',
         'พอใจ: ตรงตามสเปก': s?.specAccuracy ?? '',
         'พอใจ: การส่งมอบ': s?.handoverCare ?? '',
-        'ผู้ประเมิน': s?.respondentName ?? '',
+        // Respondent: use the typed name; fall back to the WO reporter (ผู้แจ้ง) when blank.
+        'ผู้ประเมิน': s?.respondentName || wo?.reporterName || '',
         'วันประเมิน': ymd(s?.submittedAt),
     };
 };
@@ -211,7 +212,7 @@ export const buildSubtaskRows = (wos: any[], projects: any[], staff: any[], incl
                     'วันเปิดงาน': ymd(t.startDate),
                     'วันเสร็จ': ymd(t.completedAt),
                     'ความพึงพอใจใบงาน (เฉลี่ย)': getSatisfactionAverage(wo.satisfactionSurvey) ?? '',
-                    'ผู้ประเมิน': wo.satisfactionSurvey?.respondentName ?? '',
+                    'ผู้ประเมิน': wo.satisfactionSurvey?.respondentName || wo.reporterName || '',
                     projectId: wo.projectId || '',
                     workOrderId: wo.id || '',
                     taskId: t.id || '',
