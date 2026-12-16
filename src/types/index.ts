@@ -307,6 +307,7 @@ export interface WorkOrder {
         foremanProfessionalism: number;
         specAccuracy: number;
         handoverCare: number;
+        respondentName?: string;
         submittedAt: string;
     };
     // PreHandover specific

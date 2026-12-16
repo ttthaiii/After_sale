@@ -80,12 +80,13 @@ interface WorkOrderContextType {
             foremanProfessionalism: number;
             specAccuracy: number;
             handoverCare: number;
+            respondentName?: string;
         }
     ) => Promise<void>;
     submitPhCustomerInspection: (
         woId: string,
         catApprovals: Record<string, { status: 'approved' | 'rejected'; reason?: string }>,
-        survey?: { workQuality: number; siteCleanliness: number; foremanProfessionalism: number; specAccuracy: number; handoverCare: number }
+        survey?: { workQuality: number; siteCleanliness: number; foremanProfessionalism: number; specAccuracy: number; handoverCare: number; respondentName?: string }
     ) => Promise<void>;
     reviewRejectedPhWO: (woId: string, newScheduledDate?: string, slaCategory?: string, foremanId?: string) => Promise<void>;
     logCustomerQrView: (woId: string) => Promise<void>;
@@ -1709,6 +1710,7 @@ export const WorkOrderProvider = ({ children }: { children: ReactNode }) => {
             foremanProfessionalism: number;
             specAccuracy: number;
             handoverCare: number;
+            respondentName?: string;
         }
     ) => {
         const woRef = doc(db, 'workOrders', woId);
@@ -1927,7 +1929,7 @@ export const WorkOrderProvider = ({ children }: { children: ReactNode }) => {
     const submitPhCustomerInspection = async (
         woId: string,
         catApprovals: Record<string, { status: 'approved' | 'rejected'; reason?: string }>,
-        survey?: { workQuality: number; siteCleanliness: number; foremanProfessionalism: number; specAccuracy: number; handoverCare: number }
+        survey?: { workQuality: number; siteCleanliness: number; foremanProfessionalism: number; specAccuracy: number; handoverCare: number; respondentName?: string }
     ) => {
         const woRef = doc(db, 'workOrders', woId);
         const woSnap = await getDoc(woRef);

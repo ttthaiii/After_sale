@@ -123,6 +123,16 @@ export default function CustomerHandover() {
     const [foremanProfessionalism, setForemanProfessionalism] = useState(0);
     const [specAccuracy, setSpecAccuracy] = useState(0);
     const [handoverCare, setHandoverCare] = useState(0);
+    // Respondent (person filling the survey). Cached per-device so returning
+    // customers see their last name pre-filled but can still edit it.
+    const [respondentName, setRespondentName] = useState('');
+
+    useEffect(() => {
+        try {
+            const saved = localStorage.getItem('csat_respondent_name');
+            if (saved) setRespondentName(saved);
+        } catch { /* ignore storage errors (private mode etc.) */ }
+    }, []);
 
     useEffect(() => {
         const fetchWoData = async () => {
@@ -406,6 +416,10 @@ export default function CustomerHandover() {
             await showAlert('กรุณาให้คะแนนแบบประเมินความพึงพอใจให้ครบทุกหัวข้อก่อนยืนยัน');
             return;
         }
+        if (!hasRejections && !respondentName.trim()) {
+            await showAlert('กรุณากรอกชื่อผู้ประเมินก่อนยืนยัน');
+            return;
+        }
 
         setSubmitting(true);
         try {
@@ -414,8 +428,10 @@ export default function CustomerHandover() {
                 siteCleanliness,
                 foremanProfessionalism,
                 specAccuracy,
-                handoverCare
+                handoverCare,
+                respondentName: respondentName.trim()
             };
+            if (surveyPayload) { try { localStorage.setItem('csat_respondent_name', respondentName.trim()); } catch { /* ignore */ } }
 
             await submitCustomerInspection(workOrder.id, approvals, surveyPayload);
             setSubmitType(hasRejections ? 'reject' : 'approve');
@@ -476,6 +492,19 @@ export default function CustomerHandover() {
         </div>
     );
 
+    const renderRespondentName = () => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '12px 16px', background: '#fffbeb', borderRadius: '16px', border: '1px solid #fde68a' }}>
+            <label style={{ fontSize: '0.8rem', fontWeight: 800, color: '#92400e' }}>ชื่อผู้ประเมิน / ผู้ตรวจรับ <span style={{ color: '#dc2626' }}>*</span></label>
+            <input
+                type="text"
+                value={respondentName}
+                onChange={e => setRespondentName(e.target.value)}
+                placeholder="กรอกชื่อ-นามสกุล"
+                style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '10px', border: '1px solid #fcd34d', fontSize: '0.9rem', fontFamily: 'inherit', outline: 'none', background: '#fff' }}
+            />
+        </div>
+    );
+
     // ─── PreHandover Branch ───────────────────────────────────────────────────
     if (workOrder?.type === 'PreHandover') {
         const phCategories = workOrder.categories || [];
@@ -500,6 +529,10 @@ export default function CustomerHandover() {
                 await showAlert('กรุณาให้คะแนนแบบประเมินความพึงพอใจให้ครบทุกหัวข้อก่อนยืนยัน');
                 return;
             }
+            if (!phHasRejections && !respondentName.trim()) {
+                await showAlert('กรุณากรอกชื่อผู้ประเมินก่อนยืนยัน');
+                return;
+            }
 
             // Merge reasons into catApprovals
             const finalApprovals = { ...catApprovals };
@@ -507,7 +540,8 @@ export default function CustomerHandover() {
 
             setSubmitting(true);
             try {
-                const surveyPayload = phHasRejections ? undefined : { workQuality, siteCleanliness, foremanProfessionalism, specAccuracy, handoverCare };
+                const surveyPayload = phHasRejections ? undefined : { workQuality, siteCleanliness, foremanProfessionalism, specAccuracy, handoverCare, respondentName: respondentName.trim() };
+                if (surveyPayload) { try { localStorage.setItem('csat_respondent_name', respondentName.trim()); } catch { /* ignore */ } }
                 await submitPhCustomerInspection(workOrder.id, finalApprovals, surveyPayload);
                 setSubmitType(phHasRejections ? 'reject' : 'approve');
                 setSubmitted(true);
@@ -615,6 +649,7 @@ export default function CustomerHandover() {
                         {phIsAllApproved && (
                             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '16px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                 <h3 style={{ margin: '0 0 4px 0', fontSize: '0.85rem', fontWeight: 900, color: '#0f172a' }}>แบบประเมินความพึงพอใจ</h3>
+                                {renderRespondentName()}
                                 {renderRating('คุณภาพงาน', workQuality, setWorkQuality)}
                                 {renderRating('ความสะอาดหน้างาน', siteCleanliness, setSiteCleanliness)}
                                 {renderRating('ความเป็นมืออาชีพของโฟรแมน', foremanProfessionalism, setForemanProfessionalism)}
@@ -822,6 +857,7 @@ export default function CustomerHandover() {
                     {isAllApproved && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', background: '#fafbfc', border: '1px solid #e8edf2', padding: '16px', borderRadius: '20px' }}>
                             <h4 style={{ margin: '0 0 4px 4px', fontSize: '0.82rem', fontWeight: 900, color: '#475569', textTransform: 'uppercase' }}>แบบประเมินความพึงพอใจ</h4>
+                            {renderRespondentName()}
                             {renderRating("คุณภาพงานซ่อมแซม", workQuality, setWorkQuality)}
                             {renderRating("ความสะอาดหน้างาน", siteCleanliness, setSiteCleanliness)}
                             {renderRating("ความเป็นมืออาชีพของทีมงาน", foremanProfessionalism, setForemanProfessionalism)}

@@ -84,6 +84,46 @@ const getPhotoFromReport = (report: any): string | null => {
     return null;
 };
 
+const fmtThaiDateTime = (iso?: string | null): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+};
+
+// Distinct people who actually worked this WO (foreman/operators), resolved via the
+// same name lookup the rest of the report uses, plus any inline assignee names.
+const workersOf = (w: any, getForemanName: (id?: string | null) => string): string[] => {
+    const names = new Set<string>();
+    const pf = getForemanName(primaryForemanId(w));
+    if (pf && pf !== 'ไม่ระบุ') names.add(pf);
+    (w?.categories || []).forEach((c: any) => (c?.tasks || []).forEach((t: any) => {
+        (t?.assignees || []).forEach((a: any) => { if (a?.name) names.add(a.name); });
+        if (t?.subtaskOperatorId) { const n = getForemanName(t.subtaskOperatorId); if (n && n !== 'ไม่ระบุ') names.add(n); }
+        (t?.responsibleStaffIds || []).forEach((id: string) => { const n = getForemanName(id); if (n && n !== 'ไม่ระบุ') names.add(n); });
+    }));
+    return [...names];
+};
+
+// Build the WO lifecycle timeline from the data we already hold (no extra fetch):
+// opened → appointment → SLA deadline → done 100% → customer QR → inspected+rated.
+const buildTimeline = (w: any) => {
+    const sla = computeJobSLA(w);
+    let apptMs: number | null = null;
+    (w?.categories || []).forEach((c: any) => (c?.tasks || []).forEach((t: any) => {
+        if (t?.startDate) { const m = new Date(t.startDate).getTime(); if (!isNaN(m) && (apptMs === null || m < apptMs)) apptMs = m; }
+    }));
+    const it = w?.inspectionTimeline || {};
+    const steps = [
+        { label: 'เปิดใบงาน', iso: w?.createdAt as string | null, color: '#64748b' },
+        { label: 'วันนัดเริ่มงาน', iso: (apptMs !== null ? new Date(apptMs).toISOString() : w?.appointmentDate) as string | null, color: '#0ea5e9' },
+        { label: `กำหนดส่งมอบ (SLA ${sla.slaLabel})`, iso: (sla.deadlineMs ? new Date(sla.deadlineMs).toISOString() : null) as string | null, color: '#a855f7' },
+        { label: 'งานเสร็จ 100%', iso: (sla.completedMs ? new Date(sla.completedMs).toISOString() : it.allTasksCompletedAt) as string | null, color: '#16a34a' },
+        { label: 'ลูกค้าเปิด QR ตรวจรับ', iso: (it.qrOpenedAt || it.customerFirstScannedAt || it.qrGeneratedAt) as string | null, color: '#f59e0b' },
+        { label: 'ตรวจรับ + ประเมิน', iso: (it.inspectionSubmittedAt || w?.satisfactionSurvey?.submittedAt || w?.completedAt) as string | null, color: '#059669' },
+    ].filter((s) => !!s.iso);
+    return { steps, sla };
+};
+
 const StarRow = ({ value, size = 14 }: { value: number; size?: number }) => {
     const n = Math.round(value || 0);
     return (
@@ -331,6 +371,7 @@ const CustomerSatisfactionReport = () => {
                 };
                 SAT_DIMS.forEach((d) => { row[d.label] = Number(w.satisfactionSurvey?.[d.key]) || ''; });
                 row['เฉลี่ย'] = getSatisfactionAverage(w.satisfactionSurvey) || '';
+                row['ผู้ประเมิน'] = w.satisfactionSurvey?.respondentName || '';
                 row['วันประเมิน'] = fmtThaiDate(w.satisfactionSurvey?.submittedAt);
                 row['ความคิดเห็น'] = (w.notes || '').trim();
                 return row;
@@ -373,7 +414,7 @@ const CustomerSatisfactionReport = () => {
                 }
             `}</style>
 
-            {drill && <CsatDrillModal title={drill.title} wos={drill.wos} onClose={() => setDrill(null)} />}
+            {drill && <CsatDrillModal title={drill.title} wos={drill.wos} onClose={() => setDrill(null)} getForemanName={getForemanName} />}
 
             {/* Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', justifyContent: 'space-between', alignItems: 'flex-start', paddingBottom: '1.25rem', marginBottom: '1.5rem', borderBottom: '1px solid #e2e8f0' }}>
@@ -578,9 +619,10 @@ const Empty = ({ text = 'ยังไม่มีข้อมูลในปี�
 
 // Drill-down: a clicked bar / KPI / month opens the list of surveyed WOs behind it,
 // each expandable to its 5-criteria star breakdown (+ reject reason when reworked).
-const CsatDrillModal = ({ title, wos, onClose }: { title: string; wos: any[]; onClose: () => void }) => {
+const CsatDrillModal = ({ title, wos, onClose, getForemanName }: { title: string; wos: any[]; onClose: () => void; getForemanName: (id?: string | null) => string }) => {
     const [open, setOpen] = useState<string | null>(wos.length === 1 ? wos[0].id : null);
     const [lightbox, setLightbox] = useState<string | null>(null);
+    const [showDetail, setShowDetail] = useState<Record<string, boolean>>({});
     // Before/after photos per expanded WO, lazy-fetched on open. "before" = task.beforePhotoUrl;
     // "after" = the last site photo of the task's completion report (progress 100%).
     type Pair = { taskName: string; before: string | null; after: string | null };
@@ -662,7 +704,48 @@ const CsatDrillModal = ({ title, wos, onClose }: { title: string; wos: any[]; on
                                                 </div>
                                             );
                                         })}
-                                        <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600, marginTop: '6px' }}>ประเมิน {fmtThaiDate(w.satisfactionSurvey?.submittedAt)}</div>
+                                        <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600, marginTop: '6px' }}>ประเมิน {fmtThaiDate(w.satisfactionSurvey?.submittedAt)}{w.satisfactionSurvey?.respondentName ? <> · โดย <span style={{ color: '#475569', fontWeight: 700 }}>{w.satisfactionSurvey.respondentName}</span></> : ''}</div>
+
+                                        {/* Who did it + work timeline (click to reveal) */}
+                                        <button className="no-print" onClick={() => setShowDetail((p) => ({ ...p, [w.id]: !p[w.id] }))}
+                                            style={{ marginTop: '8px', border: '1px solid #e2e8f0', background: showDetail[w.id] ? '#f1f5f9' : '#fff', borderRadius: '9px', padding: '6px 12px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                            {showDetail[w.id] ? '▾' : '▸'} รายละเอียดการทำงาน (ผู้รับผิดชอบ · ไทม์ไลน์)
+                                        </button>
+                                        {showDetail[w.id] && (() => {
+                                            const who = workersOf(w, getForemanName);
+                                            const { steps, sla } = buildTimeline(w);
+                                            return (
+                                                <div style={{ marginTop: '8px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px 14px' }}>
+                                                    <div style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 700, marginBottom: '2px' }}>👷 ผู้รับผิดชอบ</div>
+                                                    <div style={{ fontSize: '0.8rem', color: '#0f172a', fontWeight: 800, marginBottom: '12px' }}>{who.length ? who.join(', ') : 'ไม่ระบุ'}</div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                                                        <span style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 700 }}>⏱️ ไทม์ไลน์</span>
+                                                        {sla.phase === 'done' && (
+                                                            <span style={{ fontSize: '0.68rem', fontWeight: 800, borderRadius: '6px', padding: '2px 8px', color: sla.status === 'on-time' ? '#047857' : '#b91c1c', background: sla.status === 'on-time' ? '#ecfdf5' : '#fef2f2', border: '1px solid ' + (sla.status === 'on-time' ? '#a7f3d0' : '#fecaca') }}>
+                                                                {sla.status === 'on-time' ? '✓ ส่งตรงเวลา' : `ส่งช้า ${Math.abs(sla.daysDiff)} วัน`}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    {steps.length === 0 ? (
+                                                        <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 600 }}>— ไม่มีข้อมูลไทม์ไลน์ —</div>
+                                                    ) : (
+                                                        <div style={{ position: 'relative', paddingLeft: '6px' }}>
+                                                            {steps.map((s, i) => (
+                                                                <div key={i} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', paddingBottom: i === steps.length - 1 ? 0 : '12px', position: 'relative' }}>
+                                                                    {i !== steps.length - 1 && <span style={{ position: 'absolute', left: '4px', top: '12px', bottom: 0, width: '2px', background: '#e2e8f0' }} />}
+                                                                    <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: s.color, marginTop: '3px', flexShrink: 0, zIndex: 1, boxShadow: '0 0 0 2px #fff' }} />
+                                                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                                                        <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155' }}>{s.label}</div>
+                                                                        <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>{fmtThaiDateTime(s.iso)}</div>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
+
                                         {rr.map((r, i) => (
                                             <div key={i} style={{ marginTop: '6px', fontSize: '0.78rem', color: '#991b1b', background: '#fef2f2', border: '1px solid #fee2e2', borderRadius: '8px', padding: '6px 10px' }}>↩️ เหตุผลตีกลับ: “{r}”</div>
                                         ))}
