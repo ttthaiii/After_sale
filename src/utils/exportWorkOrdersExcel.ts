@@ -13,6 +13,23 @@
 // ============================================================================
 import * as XLSX from 'xlsx';
 import { computeJobSLA, SLA_LABELS, SLA_HOURS_MAP } from './jobSla';
+import { getSatisfactionAverage } from './satisfaction';
+
+// Customer-satisfaction (CSAT) columns for a WO — the survey lives on wo.satisfactionSurvey
+// (the 5 criteria, written only when the customer approved cleanly). Empty when no survey.
+const satisfactionCols = (wo: any): Record<string, any> => {
+    const s = wo?.satisfactionSurvey;
+    return {
+        'ความพึงพอใจ (เฉลี่ย)': getSatisfactionAverage(s) ?? '',
+        'พอใจ: คุณภาพงานซ่อม': s?.workQuality ?? '',
+        'พอใจ: ความสะอาดหน้างาน': s?.siteCleanliness ?? '',
+        'พอใจ: มืออาชีพโฟร์แมน': s?.foremanProfessionalism ?? '',
+        'พอใจ: ตรงตามสเปก': s?.specAccuracy ?? '',
+        'พอใจ: การส่งมอบ': s?.handoverCare ?? '',
+        'ผู้ประเมิน': s?.respondentName ?? '',
+        'วันประเมิน': ymd(s?.submittedAt),
+    };
+};
 
 const HOUR_MS = 3600_000;
 const DAY_MS = 86_400_000;
@@ -159,6 +176,7 @@ export const buildWoRows = (wos: any[], projects: any[], staff: any[], includeId
             'ผู้แจ้ง': wo.reporterName || '',
             'วันเปิดงาน': ymd(wo.startDate || wo.createdAt),
             'วันเสร็จ': ymd(wo.completedAt),
+            ...satisfactionCols(wo),
             projectId: wo.projectId || '',
             workOrderId: wo.id || '',
         };
@@ -192,6 +210,8 @@ export const buildSubtaskRows = (wos: any[], projects: any[], staff: any[], incl
                     'ผู้รับผิดชอบ': taskResponsibleName(t, wo, staff),
                     'วันเปิดงาน': ymd(t.startDate),
                     'วันเสร็จ': ymd(t.completedAt),
+                    'ความพึงพอใจใบงาน (เฉลี่ย)': getSatisfactionAverage(wo.satisfactionSurvey) ?? '',
+                    'ผู้ประเมิน': wo.satisfactionSurvey?.respondentName ?? '',
                     projectId: wo.projectId || '',
                     workOrderId: wo.id || '',
                     taskId: t.id || '',
