@@ -111,21 +111,36 @@ exports.userSync = functions
             res.status(200).json({ success: true, skipped: true, reason: 'not AS user' });
             return;
         }
+        // Labor owns role/roleId for users that already exist there. After Sale's
+        // role model is only 2-tier (Admin -> 'AM', everyone else -> 'FM'), so it
+        // CANNOT express Labor's richer roles (PD/LD/PE/manager-AM/...). Writing
+        // our 'AM'/'FM' on every sync silently overwrote Labor's roleId — which is
+        // a foreign key into Labor's `roles` collection — and demoted people's
+        // permissions. Fix: read first, and only seed role/roleId/createdAt when
+        // creating a brand-new Labor user. For existing users we never touch them.
+        const docRef = laborDb.collection('users').doc(id);
+        const existingSnap = await docRef.get();
+        const isNewLaborUser = !existingSnap.exists;
         const payload = {
             employeeId: userData.employeeId || id,
             name: userData.name || '',
             username: userData.username || '',
             password: userData.password || '',
             passwordHash: userData.passwordHash || '',
-            role: userData.role || 'Foreman', // full name — Labor does not map it
-            roleId: userData.roleId || 'FM', // legacy Labor-facing code, forwarded as-is
             department: userData.department || 'WH',
             projectLocationIds: userData.projectLocationIds || [],
             isActive: userData.isActive !== undefined ? userData.isActive : true,
             systemCode: 'AS',
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         };
-        await laborDb.collection('users').doc(id).set(payload, { merge: true });
+        if (isNewLaborUser) {
+            // Seed role fields ONCE, on creation only. Labor owns them afterward.
+            payload.role = userData.role || 'Foreman'; // full name — Labor does not map it
+            payload.roleId = userData.roleId || 'FM'; // Labor-facing code — seed only
+            // createdAt so Labor's orderBy('createdAt') does not hide the new user.
+            payload.createdAt = admin.firestore.FieldValue.serverTimestamp();
+        }
+        await docRef.set(payload, { merge: true });
         console.log(`[userSync] ✅ Synced user ${id} (${payload.name}) After Sale -> Labor.`);
         res.status(200).json({ success: true, id });
     }

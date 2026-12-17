@@ -232,22 +232,11 @@ const AdminMasterData = () => {
             // Use merge: true to protect native labor db fields like dateOfBirth
             await setDoc(docRef, finalData, { merge: true });
 
-            // One-way sync AS -> Labor via the deployed `userSync` Cloud Function.
-            // (After Sale DB is in asia-southeast3 where Firestore triggers can't
-            //  run, so we call an HTTP function — works in production, unlike the
-            //  old dev-only /api/sync-user middleware.)
-            // 🔒 Skipped entirely for customers — they do not belong in Labor.
-            if (!isCustomer) {
-                try {
-                    await fetch('https://asia-southeast1-after-sale-system.cloudfunctions.net/userSync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ id, userData: finalData })
-                    });
-                } catch (err) {
-                    console.error("Sync to Labor DB failed:", err);
-                }
-            }
+            // ── User-table separation (2026-12-17) ──────────────────────────
+            // After Sale no longer writes to the Labor `users` collection.
+            // Each system owns its own user table (identity, role, credentials).
+            // The timesheet pipe (`syncDailyReport` + webhook) is unaffected.
+            // Previously this called the `userSync` Cloud Function here.
         } else {
             await setDoc(docRef, finalData);
         }
@@ -283,15 +272,8 @@ const AdminMasterData = () => {
 
             await setDoc(doc(db, collectionName, id), { isActive: false }, { merge: true });
 
-            try {
-                await fetch('https://asia-southeast1-after-sale-system.cloudfunctions.net/userSync', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ id, userData: { ...itemToDelete, isActive: false, systemCode: 'AS' } })
-                });
-            } catch (err) {
-                console.error("Deactivate sync to Labor DB failed:", err);
-            }
+            // User-table separation (2026-12-17): no Labor sync on deactivate.
+            // Labor owns its own users; After Sale no longer pushes isActive.
 
             await logService.trackAction({
                 userId: user?.id || 'admin-system',
@@ -410,16 +392,7 @@ const AdminMasterData = () => {
                     startDate: existing?.startDate || new Date().toISOString(),
                 };
                 await setDoc(doc(db, 'users', id), finalData, { merge: true });
-                // One-way sync AS -> Labor (non-fatal if it fails).
-                try {
-                    await fetch('https://asia-southeast1-after-sale-system.cloudfunctions.net/userSync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ id, userData: finalData })
-                    });
-                } catch (err) {
-                    console.error(`[import] Labor sync failed for ${id}:`, err);
-                }
+                // User-table separation (2026-12-17): import no longer syncs to Labor.
                 success++;
             } catch (err: any) {
                 failed.push({ label: r.name || r.employeeId || '?', reason: err?.message || 'บันทึกไม่สำเร็จ' });
